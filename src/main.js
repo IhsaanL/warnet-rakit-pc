@@ -6,10 +6,11 @@ import {
   cancelActiveOrder, nextDay, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
   setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
-  demandFactor, priceFairness, decorVisible,
+  demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
+import { createPowerMinigame, createLanMinigame } from './minigames.js';
 import { audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,8 @@ const dom = {
   hudReputation: $('hud-reputation'),
   hudCustomers: $('hud-customers'),
   hudDay: $('hud-day'),
+  hudPower: $('hud-power'),
+  hudPowerWrap: $('hud-power-wrap'),
   btnFloorMode: $('btn-floor-mode'),
   btnOpenWorkbench: $('btn-open-workbench'),
   btnShop: $('btn-shop'),
@@ -98,6 +101,15 @@ function refreshHud() {
   if (dom.hudReputation) dom.hudReputation.textContent = state.reputation.toFixed(1);
   if (dom.hudCustomers) dom.hudCustomers.textContent = String(state.customersServed);
   if (dom.hudDay) dom.hudDay.textContent = String(state.day);
+  const watts = currentWatts();
+  if (dom.hudPower) dom.hudPower.textContent = `${watts}/${state.maxPowerWatts}W`;
+  if (dom.hudPowerWrap) {
+    dom.hudPowerWrap.classList.toggle('is-over', !state.powerTripped && watts > state.maxPowerWatts);
+    dom.hudPowerWrap.classList.toggle('is-off', state.powerTripped);
+    dom.hudPowerWrap.title = state.powerTripped
+      ? 'Mati lampu — reset MCB di dinding'
+      : `Beban listrik ${watts}W dari ${state.maxPowerWatts}W`;
+  }
 }
 
 function refreshSound() {
@@ -150,6 +162,56 @@ function openStaff() {
 
 function openHelp() {
   openModal(dom.helpModal);
+}
+
+/* ---------------- tactile repair minigames ---------------- */
+let lanStationId = null;
+
+const powerGame = createPowerMinigame({
+  onSuccess: () => {
+    if (!restorePower()) return;
+    audio.play('post');
+    toast('⚡ MCB dikunci di 220V. Listrik warnet menyala lagi!', 'good');
+    saveGame();
+    refreshHud();
+  },
+});
+
+const lanGame = createLanMinigame({
+  onSuccess: () => {
+    const stationId = lanStationId;
+    lanStationId = null;
+    if (!stationId) return;
+    const info = repairStation(stationId, 'cable');
+    if (!info) return;
+    addCash(info.fee);
+    state.reputation = Math.min(5, state.reputation + 0.02);
+    saveGame();
+    refreshHud();
+    audio.play('cash');
+    toast(`🔌 Kabel LAN ${info.station.name} tersambung! +${formatRupiah(info.fee)}`, 'cash');
+    const station = state.stations.find((entry) => entry.id === stationId);
+    if (station && selectedStationId === stationId && !dom.stationPanel.hidden) renderStationPanel(station);
+  },
+  onClose: () => { lanStationId = null; },
+});
+
+function openPowerPanel() {
+  if (!state.powerTripped) {
+    toast('⚡ Listrik normal. MCB tidak perlu direset.', 'good');
+    return;
+  }
+  powerGame.open();
+}
+
+function openLanFor(station) {
+  if (!station?.faults?.some((fault) => fault.type === 'cable')) {
+    renderStationPanel(station);
+    return;
+  }
+  lanStationId = station.id;
+  dom.stationPanel.hidden = true;
+  lanGame.open();
 }
 
 /* ---------------- jobs ---------------- */
@@ -314,6 +376,9 @@ function renderStationPanel(station) {
     dom.panelActions.replaceChildren();
 
     if (faults.length) {
+      if (faults.some((fault) => fault.type === 'cable')) {
+        addPanelAction('🔌 Crimp Kabel LAN', 'btn-mint', () => openLanFor(station));
+      }
       addPanelAction('🛠️ Servis di Meja Rakit', 'btn-orange', () => {
         dom.stationPanel.hidden = true;
         startRepair(station.id);
@@ -424,6 +489,20 @@ function renderFurniture(message = '') {
       action = owned ? 'Terpasang' : 'Beli';
       disabled = owned;
       if (owned) { price = 0; tone = 'btn-mint'; }
+    } else if (item.special === 'power') {
+      const next = nextPowerStep();
+      badge = 'PLN';
+      if (next) {
+        price = next.price;
+        action = `Upgrade ${next.watts}W`;
+        tone = 'btn-orange';
+      } else {
+        owned = true;
+        action = 'Daya Maksimal';
+        disabled = true;
+        price = 0;
+        tone = 'btn-mint';
+      }
     } else {
       owned = Boolean(state.upgrades[item.upgrade || item.id]);
       action = owned ? 'Terpasang' : 'Beli';
@@ -449,7 +528,7 @@ function renderFurniture(message = '') {
   const activeBooths = state.stations.filter(stationIsActive).length;
   const comfort = comfortRating().toFixed(2);
   if (dom.furnitureNote) {
-    dom.furnitureNote.textContent = message || `Kenyamanan ${comfort}× · ${activeBooths} bilik aktif · ${state.router.owned ? 'Wi-Fi siap' : 'Wi-Fi belum ada'}`;
+    dom.furnitureNote.textContent = message || `Kenyamanan ${comfort}× · ${activeBooths} bilik aktif · ${state.router.owned ? 'Wi-Fi siap' : 'Wi-Fi belum ada'} · Beban ${currentWatts()}W/${state.maxPowerWatts}W`;
   }
 }
 
@@ -787,6 +866,8 @@ function resetRuntime(message) {
   if (mode === 'workbench') closeWorkbench(true);
   selectedStationId = null;
   dayClock = 0;
+  powerGame.close();
+  lanGame.close();
   closeModals();
   if (dom.stationPanel) dom.stationPanel.hidden = true;
   const feed = $('event-feed');
@@ -796,6 +877,8 @@ function resetRuntime(message) {
     warnet.chaosTimer = 22;
     warnet.routerTimer = 55;
     warnet.routerReboot = 0;
+    warnet.surgeTimer = 120;
+    warnet.overloadTimer = 0;
     warnet.particles = [];
     warnet.floaters = [];
     warnet.lastStatus = '';
@@ -988,6 +1071,8 @@ dom.btnExit?.addEventListener('click', () => closeWorkbench());
 
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !started) return;
+  if (powerGame.isOpen()) { powerGame.close(true); return; }
+  if (lanGame.isOpen()) { lanGame.close(true); return; }
   if (!dom.jobsModal.hidden) { dom.jobsModal.hidden = true; return; }
   if (!dom.shopModal.hidden) { dom.shopModal.hidden = true; return; }
   if (!dom.furnitureModal.hidden) { dom.furnitureModal.hidden = true; return; }
@@ -1004,8 +1089,16 @@ refreshSound();
 if (dom.warnetCanvas) {
   warnet = createWarnet(dom.warnetCanvas, {
     onToast: toast,
-    onStation: (station) => { if (mode === 'floor') renderStationPanel(station); },
+    onStation: (station) => {
+      if (mode !== 'floor') return;
+      if (station?.faults?.some((fault) => fault.type === 'cable')) {
+        openLanFor(station);
+        return;
+      }
+      renderStationPanel(station);
+    },
     onOpenShop: openShop,
+    onPowerFuse: openPowerPanel,
     onOpenWorkbench: openJobs,
   });
 }

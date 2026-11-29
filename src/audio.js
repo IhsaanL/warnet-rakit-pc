@@ -108,6 +108,10 @@ class SoundKit {
         this.noise(0.18, 'bandpass', 2400, 0.3);
         this.tone(65, 0.25, 'sawtooth', 0.16, -35);
         this.noise(0.07, 'highpass', 4500, 0.17, 0.1);
+      } else if (name === 'breaker') {
+        this.noise(0.09, 'highpass', 3800, 0.42);
+        this.tone(90, 0.3, 'square', 0.2, -55);
+        this.noise(0.05, 'bandpass', 1200, 0.24, 0.05);
       } else if (name === 'air') {
         this.noise(0.45, 'highpass', 3100, 0.16);
         this.noise(0.3, 'bandpass', 4800, 0.08, 0.1);

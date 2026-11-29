@@ -79,6 +79,11 @@
         <span class="stat-label">Hari</span>
         <strong id="hud-day" class="stat-value">1</strong>
       </div>
+      <div class="stat stat-power" id="hud-power-wrap" title="Beban listrik / kapasitas PLN">
+        <span class="stat-ico" aria-hidden="true">⚡</span>
+        <span class="stat-label">Daya</span>
+        <strong id="hud-power" class="stat-value">110/1300W</strong>
+      </div>
     </div>
 
     <nav class="top-actions" aria-label="Aksi utama">
@@ -163,6 +168,14 @@
               <button class="btn tool-btn" id="tool-power" data-tool="power" type="button">⚡ Tes Daya</button>
             </div>
             <p id="wb-hint" class="hint">Pilih alat, lalu klik komponen yang menyala di dalam casing.</p>
+            <div id="wb-dust-wrap" class="dust-wrap" hidden>
+              <div class="dust-head">
+                <span>🌫️ Debu heatsink &amp; fan GPU</span>
+                <strong id="wb-dust-score">0%</strong>
+              </div>
+              <div class="progress-track"><div id="wb-dust-bar" class="progress-bar dust"></div></div>
+              <p class="dust-hint">Tahan &amp; geser nozzle Compressed Air di atas komponen berdebu.</p>
+            </div>
           </div>
           <div class="card wb-test">
             <div class="test-row">
@@ -295,6 +308,28 @@
         <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>
       <button id="btn-reset" class="btn btn-danger" type="button">Mulai Ulang Warnet</button>
+    </div>
+  </div>
+
+  <div id="power-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="power-title">
+    <div class="modal-card mini-card power-card">
+      <button id="btn-power-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup panel sekring">✕</button>
+      <h2 id="power-title">⚡ Box Sekring (MCB)</h2>
+      <p class="modal-sub">MCB jeglek! Naikkan 3 saklar, lalu klik untuk mengunci jarum di zona hijau 220V.</p>
+      <div id="breaker-row" class="breaker-row"></div>
+      <div id="voltage-gauge" class="voltage-gauge" role="img" aria-label="Voltmeter 220V"></div>
+      <button id="btn-power-lock" class="btn btn-orange power-lock" type="button" disabled>🔒 Kunci 220V</button>
+      <p id="power-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <div id="lan-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="lan-title">
+    <div class="modal-card mini-card lan-card">
+      <button id="btn-lan-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup crimping LAN">✕</button>
+      <h2 id="lan-title">🔌 Crimp Kabel LAN</h2>
+      <p class="modal-sub">Kabel putus! Sambungkan tiap twisted pair ke pin RJ45 yang warnanya cocok.</p>
+      <div id="lan-board" class="lan-board"></div>
+      <p id="lan-note" class="shop-note" aria-live="polite"></p>
     </div>
   </div>
 

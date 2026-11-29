@@ -3,13 +3,14 @@ import {
   state, addCash, formatRupiah, hourlyRate, makeCustomer, seatCustomer,
   settleCustomer, rollFault, saveGame, stationIsActive, comfortRating,
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
+  currentWatts, tripPower, restorePower,
 } from './state.js';
 import { audio } from './audio.js';
 
-const VIEW_W = 1200;
-const VIEW_H = 720;
-const ORIGIN_X = 600;
-const ORIGIN_Y = 168;
+const VIEW_W = 1440;
+const VIEW_H = 760;
+const ORIGIN_X = 620;
+const ORIGIN_Y = 176;
 const TILE_W = 84;
 const TILE_H = 42;
 
@@ -69,6 +70,17 @@ export class Warnet2D {
     this.chaosTimer = 22;
     this.routerTimer = 55;
     this.routerReboot = 0;
+    this.surgeTimer = rand(95, 185);
+    this.overloadTimer = 0;
+    this.pedTimer = rand(1.5, 4);
+    this.vehicles = Array.from({ length: 4 }, (_, index) => ({
+      lane: index % 2,
+      x: rand(5.5, 15),
+      speed: rand(1.15, 1.75),
+      kind: pick(['motor', 'sedan', 'angkot']),
+      color: pick(['#f2a65a', '#7fc8d8', '#e98b8b', '#9ad3a8', '#f0d178']),
+    }));
+    this.pedestrians = [];
     this.soundTimer = 2.2;
     this.steamTimer = 0;
     this.statusClock = 0;
@@ -169,6 +181,8 @@ export class Warnet2D {
     this.updateChaos(step);
     this.updateRouter(step);
     this.updateStaff(step);
+    this.updatePower(step);
+    this.updateStreet(step);
     this.updateParticles(step);
 
     if (this.soundTimer <= 0) {
@@ -195,10 +209,11 @@ export class Warnet2D {
       if (!customer) return;
       customer.walk = customer.walk == null ? 1 : customer.walk;
       if (customer.walk < 1) {
-        customer.walk = Math.min(1, customer.walk + dt / 1.35);
+        customer.walk = Math.min(1, customer.walk + dt / 2);
         return;
       }
 
+      if (state.powerTripped) return;
       const hasFault = station.faults.length > 0;
       const online = state.router.online;
       const fair = priceFairness(station);
@@ -289,6 +304,10 @@ export class Warnet2D {
   updateSpawn(dt) {
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
+    if (state.powerTripped) {
+      this.spawnTimer = 3;
+      return;
+    }
     const active = state.stations.filter(stationIsActive);
     if (!state.router.owned) {
       this.spawnTimer = 4;
@@ -369,7 +388,72 @@ export class Warnet2D {
     audio.play('error');
   }
 
-  /* ---------------- staff automation ---------------- */
+  /* ---------------- power capacity & blackout ---------------- */
+  updatePower(dt) {
+    const active = state.stations.some(stationIsActive);
+    if (state.powerTripped) {
+      this.overloadTimer = 0;
+      this.surgeTimer = Math.max(45, this.surgeTimer);
+      return;
+    }
+    if (active && currentWatts() > state.maxPowerWatts) {
+      this.overloadTimer += dt;
+      if (this.overloadTimer >= 2.2) this.triggerBlackout('overload');
+    } else {
+      this.overloadTimer = Math.max(0, this.overloadTimer - dt);
+    }
+    this.surgeTimer -= dt;
+    if (this.surgeTimer <= 0) {
+      this.surgeTimer = rand(150, 300);
+      if (active) this.triggerBlackout('surge');
+    }
+  }
+
+  triggerBlackout(reason) {
+    if (!tripPower()) return;
+    this.overloadTimer = 0;
+    this.surgeTimer = rand(150, 300);
+    audio.play('breaker');
+    this.addFeed(reason === 'surge'
+      ? '⚡ Lonjakan listrik PLN! MCB jeglek.'
+      : '⚡ Beban listrik berlebih! MCB jeglek.', 'bad');
+    this.notify(reason === 'surge'
+      ? '⚡ Mati lampu! Ada lonjakan PLN. Klik Box Sekring di dinding.'
+      : '⚡ Daya kewalahan! Klik Box Sekring MCB untuk nyalakan lagi.', 'bad');
+  }
+
+  /* ---------------- street ambience ---------------- */
+  updateStreet(dt) {
+    this.vehicles.forEach((vehicle) => {
+      const direction = vehicle.lane === 0 ? 1 : -1;
+      vehicle.x += vehicle.speed * dt * direction;
+      if (vehicle.x > 14.1) vehicle.x = 4.8;
+      if (vehicle.x < 4.8) vehicle.x = 14.1;
+    });
+    this.pedTimer -= dt;
+    if (this.pedTimer <= 0 && this.pedestrians.length < 6) {
+      const direction = Math.random() < 0.5 ? 1 : -1;
+      this.pedestrians.push({
+        x: direction > 0 ? 4.9 : 14.1,
+        y: rand(-1.9, -1.25),
+        dir: direction,
+        speed: rand(0.55, 0.9),
+        color: pick(['#f2a65a', '#7fc8d8', '#e98b8b', '#9ad3a8', '#c7a7e8', '#f0d178']),
+        phase: rand(0, Math.PI * 2),
+      });
+      this.pedTimer = rand(2.5, 6);
+    }
+    this.pedestrians.forEach((ped) => {
+      ped.x += ped.speed * dt * ped.dir;
+      ped.phase += dt * 7;
+    });
+    this.pedestrians = this.pedestrians.filter((ped) => ped.x > 4.4 && ped.x < 14.4);
+  }
+
+  isEvening() {
+    return Math.sin(this.time * 0.022 + 1.2) > 0.45;
+  }
+
   updateStaff(dt) {
     Object.values(this.staffActors).forEach((actor) => {
       const hired = Boolean(state.staff?.[actor.role]);
@@ -441,6 +525,10 @@ export class Warnet2D {
         'Antar Pesanan...', { kind: 'order', stationId: station.id }, 0.8);
       return;
     }
+    if (state.powerTripped) {
+      this.startStaffWalk(actor, 9.0, 0.9, 'Reset MCB...', { kind: 'power' }, 2.6);
+      return;
+    }
     if (state.router.owned && !state.router.online && this.routerReboot <= 0) {
       this.startStaffWalk(actor, 6.65, 0.8, 'Restart Wi-Fi...', { kind: 'router' }, 2.2);
       return;
@@ -466,6 +554,16 @@ export class Warnet2D {
         this.fulfillOrder(station);
         actor.bubble = 'Pesanan diantar!';
         actor.bubbleTimer = 2.2;
+      }
+      return;
+    }
+    if (task.kind === 'power') {
+      if (restorePower()) {
+        this.addFeed('Teknisi junior menaikkan MCB. Listrik kembali menyala! ⚡', 'good');
+        this.notify('⚡ Teknisi junior beresin MCB. Warnet terang lagi!', 'good');
+        actor.bubble = 'Listrik nyala!';
+        actor.bubbleTimer = 2.2;
+        audio.play('post');
       }
       return;
     }
@@ -506,7 +604,8 @@ export class Warnet2D {
     const broken = active.filter((s) => s.faults.length).length;
     const orders = active.filter((s) => s.customer?.order).length;
     let text;
-    if (!active.length) text = 'Ruko kosong. Beli meja, PC, dan router di Toko Furnitur.';
+    if (state.powerTripped) text = '⚡ Mati lampu! Klik Box Sekring MCB di dinding untuk reset.';
+    else if (!active.length) text = 'Ruko kosong. Beli meja, PC, dan router di Toko Furnitur.';
     else if (!state.router.owned) text = 'Beli Router Wi-Fi agar pelanggan online bisa datang.';
     else if (!state.router.online) text = this.routerReboot > 0 ? 'Router reboot… sabar sebentar.' : 'WiFi putus! Klik router untuk reboot.';
     else if (broken) text = `${broken} PC bermasalah. Klik meja untuk servis.`;
@@ -630,6 +729,8 @@ export class Warnet2D {
       this.callbacks.onOpenShop?.();
     } else if (hit.type === 'workbench') {
       this.callbacks.onOpenWorkbench?.();
+    } else if (hit.type === 'fusebox') {
+      this.callbacks.onPowerFuse?.();
     } else if (hit.type === 'station') {
       this.callbacks.onStation?.(hit.station);
     }
@@ -720,6 +821,7 @@ export class Warnet2D {
     ctx.lineCap = 'round';
 
     this.drawSceneBase(now);
+    this.drawExterior(now);
     this.drawWalls(now);
     this.drawWallDecor(now);
     this.drawFloor(now);
@@ -729,6 +831,8 @@ export class Warnet2D {
     this.drawStaff(now);
     this.drawAlertsAndOrders(now);
     this.drawAmbient(now);
+    this.drawBlackout(now);
+    this.drawExteriorGlow(now);
     this.drawHoverHint(now);
 
     this.hits.sort((a, b) => (b.priority || 0) - (a.priority || 0));
@@ -754,6 +858,419 @@ export class Warnet2D {
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  /* ---------------- rendering: exterior street ---------------- */
+  drawExterior(now) {
+    const { ctx } = this;
+    const p = (x, y, z = 0) => iso(x, y, z);
+    const lampY = -1.05;
+
+    ctx.save();
+    this.drawBackdrop(now);
+
+    // warm plaza / ground band outside the shophouse
+    poly(ctx, [p(3.0, -6.6), p(15.7, -6.6), p(15.7, 0.5), p(3.0, 0.5)], '#e9dcc6', '#c9b08e', 1.5);
+
+    // isometric sidewalk
+    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -0.08), p(4.3, -0.08)], '#f2e7d2', '#d3bd9c', 1.5);
+    ctx.save();
+    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -0.08), p(4.3, -0.08)], null);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(170, 138, 100, .18)';
+    ctx.lineWidth = 1;
+    for (let x = 4.5; x <= 14.3; x += 0.55) {
+      const a = p(x, -2.2); const b = p(x, -0.08);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    for (let y = -2.1; y <= -0.08; y += 0.5) {
+      const a = p(4.3, y); const b = p(14.3, y);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.restore();
+    // curb lip
+    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -2.35), p(4.3, -2.35)], '#d7c3a3', '#b9a180', 1);
+
+    // two-lane asphalt road
+    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], '#7c8592', '#5f6976', 2);
+    ctx.save();
+    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], null);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255, 255, 255, .16)';
+    ctx.lineWidth = 1.5;
+    for (let x = 4.4; x < 14.4; x += 0.9) {
+      const a = p(x, -2.45); const b = p(x, -5.15);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    // dashed center line
+    ctx.strokeStyle = '#f5e7b8';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([13, 11]);
+    const la = p(4.5, -3.8); const lb = p(14.3, -3.8);
+    ctx.beginPath(); ctx.moveTo(la.x, la.y); ctx.lineTo(lb.x, lb.y); ctx.stroke();
+    ctx.setLineDash([]);
+    // edge lines
+    ctx.strokeStyle = 'rgba(255,255,255,.4)';
+    ctx.lineWidth = 2;
+    [ -2.55, -5.05 ].forEach((y) => {
+      const a = p(4.5, y); const b = p(14.25, y);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
+    // zebra crossing
+    ctx.fillStyle = 'rgba(255, 252, 238, .88)';
+    for (let x = 12.55; x < 14.15; x += 0.32) {
+      poly(ctx, [p(x, -2.5), p(x + 0.17, -2.5), p(x + 0.17, -5.1), p(x, -5.1)], 'rgba(255, 252, 238, .88)');
+    }
+    ctx.restore();
+
+    // tiled porch in front of the glass entrance
+    poly(ctx, [p(9.05, -1.85), p(11.75, -1.85), p(11.75, 0.2), p(9.05, 0.2)], '#f7ead4', '#cdb28e', 2);
+    ctx.save();
+    poly(ctx, [p(9.05, -1.85), p(11.75, -1.85), p(11.75, 0.2), p(9.05, 0.2)], null);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(176, 138, 96, .26)';
+    ctx.lineWidth = 1.4;
+    for (let x = 9.2; x < 11.8; x += 0.45) {
+      const a = p(x, -1.85); const b = p(x, 0.2);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    for (let y = -1.7; y < 0.2; y += 0.42) {
+      const a = p(9.05, y); const b = p(11.75, y);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.restore();
+
+    // potted plants + welcome mat + parked motorbikes
+    this.drawPottedPlant(p(9.3, -1.05), now);
+    this.drawPottedPlant(p(11.5, -1.15), now);
+    this.drawParkedBike(p(11.95, -1.2), now);
+    this.drawParkedBike(p(12.55, -0.72), now);
+    this.drawOutdoorSign(p(8.65, -1.3), now);
+
+    // street lamps + utility poles with overhead cables
+    [5.55, 9.95, 13.55].forEach((x, index) => this.drawStreetLamp(p(x, lampY), now, index));
+    this.drawUtilityPoles(now);
+
+    // ambient pedestrians on the sidewalk
+    this.pedestrians.forEach((ped) => this.drawPedestrian(ped, now));
+    // pooled traffic
+    this.vehicles.forEach((vehicle) => this.drawVehicle(vehicle, now));
+    ctx.restore();
+  }
+
+  drawBackdrop(now) {
+    const { ctx } = this;
+    // neighboring shophouse silhouettes framing the top edge
+    const blocks = [
+      { x: 40, y: 96, w: 150, h: 104, c: '#f3d8b7', roof: '#d8ab7d' },
+      { x: 205, y: 74, w: 128, h: 126, c: '#ead9c8', roof: '#c9a585' },
+      { x: 348, y: 102, w: 166, h: 96, c: '#f6e3bf', roof: '#dcb283' },
+      { x: 1268, y: 86, w: 150, h: 118, c: '#f0d6b4', roof: '#d4a87b' },
+    ];
+    blocks.forEach((block, index) => {
+      ctx.fillStyle = block.c;
+      rr(ctx, block.x, block.y, block.w, block.h, 7);
+      ctx.fill();
+      ctx.fillStyle = block.roof;
+      rr(ctx, block.x - 6, block.y - 9, block.w + 12, 15, 5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 249, 232, .8)';
+      for (let i = 0; i < 3; i += 1) {
+        rr(ctx, block.x + 16 + i * 38, block.y + 26, 20, 22, 3);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(124, 88, 56, .22)';
+      rr(ctx, block.x + 14, block.y + block.h - 34, block.w - 28, 18, 3);
+      ctx.fill();
+      if (index % 2 === 0) this.drawBackgroundTree(block.x + block.w + 18, block.y + block.h - 6, 0.8);
+    });
+    // distant trees on the left
+    this.drawBackgroundTree(92, 330, 1.15);
+    this.drawBackgroundTree(178, 402, 0.9);
+    this.drawBackgroundTree(1340, 356, 1);
+    void now;
+  }
+
+  drawBackgroundTree(x, y, scale) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = 'rgba(120, 92, 60, .16)';
+    ctx.beginPath(); ctx.ellipse(0, 4, 34, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#a9794e';
+    rr(ctx, -4, -38, 8, 42, 3); ctx.fill();
+    ctx.fillStyle = '#8ecf9e';
+    ctx.beginPath(); ctx.ellipse(0, -52, 32, 25, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#a8dfb2';
+    ctx.beginPath(); ctx.ellipse(-12, -60, 20, 16, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7cc28e';
+    ctx.beginPath(); ctx.ellipse(13, -44, 19, 14, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  drawPottedPlant(base, now) {
+    const { ctx } = this;
+    const sway = Math.sin(now * 0.002 + base.x * 0.05) * 1.6;
+    this.shadowAt({ x: base.x, y: base.y + 2 }, 14, 5, 0.14);
+    ctx.fillStyle = '#c97b55';
+    poly(ctx, [
+      { x: base.x - 9, y: base.y - 4 }, { x: base.x + 9, y: base.y - 4 },
+      { x: base.x + 6, y: base.y + 12 }, { x: base.x - 6, y: base.y + 12 },
+    ], '#c97b55', '#a25c3c', 1.5);
+    ctx.strokeStyle = '#5f9d6a'; ctx.lineWidth = 2;
+    [-5, 0, 5].forEach((dx, index) => {
+      ctx.beginPath();
+      ctx.moveTo(base.x + dx * 0.4, base.y - 4);
+      ctx.quadraticCurveTo(base.x + dx + sway, base.y - 24, base.x + dx * 1.4 + sway, base.y - 34 - index * 2);
+      ctx.stroke();
+    });
+    ctx.fillStyle = '#85d49a';
+    [[-7, -30], [4, -36], [9, -26]].forEach(([dx, dy]) => {
+      ctx.beginPath();
+      ctx.ellipse(base.x + dx + sway, base.y + dy, 6, 4, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  drawParkedBike(base, now) {
+    const { ctx } = this;
+    this.shadowAt({ x: base.x, y: base.y + 4 }, 22, 6, 0.16);
+    ctx.save();
+    ctx.translate(base.x, base.y);
+    ctx.rotate(0.46);
+    ctx.strokeStyle = '#58606b'; ctx.lineWidth = 2.4;
+    [-14, 14].forEach((dx) => {
+      ctx.beginPath(); ctx.arc(dx, 0, 7, 0, Math.PI * 2); ctx.stroke();
+    });
+    ctx.strokeStyle = '#d16b58'; ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.moveTo(-12, -1); ctx.lineTo(-2, -13); ctx.lineTo(11, -6); ctx.stroke();
+    ctx.fillStyle = '#f0d6b0';
+    rr(ctx, -5, -19, 10, 6, 2); ctx.fill();
+    ctx.strokeStyle = '#8f959e'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(12, -2); ctx.lineTo(17, -13); ctx.stroke();
+    ctx.restore();
+    void now;
+  }
+
+  drawOutdoorSign(base, now) {
+    const { ctx } = this;
+    const glow = this.isEvening() || state.powerTripped;
+    this.shadowAt({ x: base.x, y: base.y + 3 }, 15, 5, 0.14);
+    ctx.strokeStyle = '#b07c4c'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(base.x - 8, base.y + 4); ctx.lineTo(base.x - 6, base.y - 30); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(base.x + 8, base.y + 4); ctx.lineTo(base.x + 6, base.y - 30); ctx.stroke();
+    ctx.save();
+    ctx.translate(base.x, base.y - 34);
+    ctx.rotate(-0.02);
+    ctx.shadowColor = glow ? 'rgba(255, 205, 120, .9)' : 'transparent';
+    ctx.shadowBlur = glow ? 16 : 0;
+    ctx.fillStyle = glow ? '#fff6cf' : '#fff8e6';
+    ctx.strokeStyle = '#d1a16d'; ctx.lineWidth = 2;
+    rr(ctx, -22, -12, 44, 24, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d4793e';
+    ctx.font = '800 9px "Baloo 2", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WARNET', 0, -1);
+    ctx.fillStyle = '#8a6a48';
+    ctx.font = '800 7px "Nunito", sans-serif';
+    ctx.fillText('OPEN 24J', 0, 8);
+    ctx.restore();
+    void now;
+  }
+
+  drawStreetLamp(base, now, index) {
+    const { ctx } = this;
+    const glow = this.isEvening() || state.powerTripped;
+    const flicker = 0.85 + Math.sin(now * 0.004 + index * 1.7) * 0.12;
+    this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.18);
+    ctx.strokeStyle = '#8b929c'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 88); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(base.x, base.y - 88); ctx.lineTo(base.x + 16, base.y - 96); ctx.stroke();
+    ctx.fillStyle = glow ? '#fff0b0' : '#e4dcc6';
+    ctx.strokeStyle = '#a08a66'; ctx.lineWidth = 2;
+    rr(ctx, base.x + 8, base.y - 103, 20, 9, 4); ctx.fill(); ctx.stroke();
+    ctx.save();
+    ctx.globalAlpha = glow ? 0.32 * flicker : 0.1;
+    const halo = ctx.createRadialGradient(base.x + 18, base.y - 98, 2, base.x + 18, base.y - 98, 46);
+    halo.addColorStop(0, '#fff4b8');
+    halo.addColorStop(1, 'rgba(255, 238, 170, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(base.x + 18, base.y - 98, 46, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    void now;
+  }
+
+  drawUtilityPoles(now) {
+    const { ctx } = this;
+    const poles = [5.15, 8.5, 11.9].map((x) => iso(x, -0.55, 0));
+    poles.forEach((base) => {
+      ctx.strokeStyle = '#9a7a58'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 112); ctx.stroke();
+      ctx.strokeStyle = '#7c5f42'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(base.x - 15, base.y - 104); ctx.lineTo(base.x + 15, base.y - 104); ctx.stroke();
+      [-9, 0, 9].forEach((dx) => {
+        ctx.fillStyle = '#d9e4e8';
+        ctx.beginPath(); ctx.arc(base.x + dx, base.y - 108, 2.4, 0, Math.PI * 2); ctx.fill();
+      });
+    });
+    ctx.strokeStyle = 'rgba(56, 62, 70, .6)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < poles.length - 1; i += 1) {
+      const a = poles[i]; const b = poles[i + 1];
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - 108);
+      ctx.quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 - 92, b.x, b.y - 108);
+      ctx.stroke();
+    }
+    // cable drop into the wall fuse box
+    const fuse = iso(8.45, 0, 82);
+    const source = poles[1];
+    ctx.beginPath();
+    ctx.moveTo(source.x + 6, source.y - 108);
+    ctx.quadraticCurveTo(source.x + 20, source.y - 74, fuse.x, fuse.y - 6);
+    ctx.stroke();
+    void now;
+  }
+
+  drawPedestrian(ped, now) {
+    const { ctx } = this;
+    const base = iso(ped.x, ped.y, 0);
+    const bob = Math.abs(Math.sin(ped.phase)) * 1.6;
+    this.shadowAt({ x: base.x, y: base.y + 3 }, 12, 4, 0.14);
+    ctx.save();
+    ctx.translate(base.x, base.y - bob);
+    ctx.fillStyle = ped.color;
+    rr(ctx, -5, -20, 10, 14, 4); ctx.fill();
+    ctx.fillStyle = '#f0c9a4';
+    ctx.beginPath(); ctx.arc(0, -25, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#54402f';
+    ctx.beginPath(); ctx.arc(0, -27, 5, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6b5a4a'; ctx.lineWidth = 2;
+    const stride = Math.sin(ped.phase) * 4;
+    ctx.beginPath(); ctx.moveTo(-2, -6); ctx.lineTo(-2 + stride, 1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(2, -6); ctx.lineTo(2 - stride, 1); ctx.stroke();
+    ctx.restore();
+  }
+
+  drawVehicle(vehicle, now) {
+    const { ctx } = this;
+    const laneY = vehicle.lane === 0 ? -3.0 : -4.25;
+    const base = iso(vehicle.x, laneY, 0);
+    const dir = vehicle.lane === 0 ? 1 : -1;
+    const bob = Math.sin(now * 0.006 + vehicle.x) * 0.6;
+    this.shadowAt({ x: base.x, y: base.y + 4 }, vehicle.kind === 'motor' ? 20 : 32, 8, 0.2);
+    ctx.save();
+    ctx.translate(base.x, base.y + bob);
+    ctx.rotate(0.4636);
+    ctx.scale(dir, 1);
+    if (vehicle.kind === 'motor') {
+      ctx.strokeStyle = '#4f5760'; ctx.lineWidth = 2.2;
+      [-11, 11].forEach((dx) => { ctx.beginPath(); ctx.arc(dx, 0, 6, 0, Math.PI * 2); ctx.stroke(); });
+      ctx.fillStyle = vehicle.color;
+      rr(ctx, -9, -13, 20, 9, 4); ctx.fill();
+      ctx.fillStyle = '#f5d8a8';
+      rr(ctx, -3, -21, 9, 8, 3); ctx.fill();
+    } else if (vehicle.kind === 'angkot') {
+      ctx.fillStyle = vehicle.color;
+      rr(ctx, -28, -24, 55, 24, 6); ctx.fill();
+      ctx.fillStyle = '#eaf6f8';
+      rr(ctx, -19, -21, 17, 10, 2); ctx.fill();
+      rr(ctx, 1, -21, 15, 10, 2); ctx.fill();
+      ctx.fillStyle = 'rgba(90, 74, 58, .35)';
+      rr(ctx, -24, -8, 46, 5, 2); ctx.fill();
+      ctx.fillStyle = '#3b3f46';
+      [-17, 16].forEach((dx) => { ctx.beginPath(); ctx.arc(dx, 1, 4, 0, Math.PI * 2); ctx.fill(); });
+    } else {
+      ctx.fillStyle = vehicle.color;
+      rr(ctx, -24, -20, 48, 19, 7); ctx.fill();
+      ctx.fillStyle = '#dff2f6';
+      rr(ctx, -16, -18, 14, 8, 2); ctx.fill();
+      rr(ctx, 1, -18, 12, 8, 2); ctx.fill();
+      ctx.fillStyle = '#3b3f46';
+      [-14, 14].forEach((dx) => { ctx.beginPath(); ctx.arc(dx, 0, 3.6, 0, Math.PI * 2); ctx.fill(); });
+    }
+    ctx.fillStyle = '#fff1b8';
+    rr(ctx, 22, -12, 3, 4, 1); ctx.fill();
+    ctx.fillStyle = '#e8836c';
+    rr(ctx, -25, -12, 3, 4, 1); ctx.fill();
+    ctx.restore();
+  }
+
+  drawBlackout(now) {
+    if (!state.powerTripped) return;
+    const { ctx } = this;
+    const p = (x, y, z = 0) => iso(x, y, z);
+    ctx.save();
+    // interior floor + both visible walls dim to emergency blue
+    poly(ctx, [p(0, 0), p(11, 0), p(11, 8), p(0, 8)], 'rgba(20, 34, 66, .62)');
+    poly(ctx, [p(0, 0), p(11, 0), p(11, 0, 152), p(0, 0, 152)], 'rgba(17, 29, 58, .58)');
+    poly(ctx, [p(0, 0), p(0, 8), p(0, 8, 152), p(0, 0, 152)], 'rgba(14, 25, 52, .52)');
+    // weak emergency pool near the entrance
+    const door = p(9.6, 2.3, 8);
+    const glow = ctx.createRadialGradient(door.x, door.y, 4, door.x, door.y, 120);
+    glow.addColorStop(0, 'rgba(120, 180, 255, .22)');
+    glow.addColorStop(1, 'rgba(90, 140, 230, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(door.x, door.y, 120, 0, Math.PI * 2); ctx.fill();
+
+    // highlighted fuse box (MCB panel)
+    const fuse = p(8.45, 0, 82);
+    const pulse = 0.6 + Math.sin(now * 0.006) * 0.4;
+    ctx.save();
+    ctx.translate(fuse.x, fuse.y);
+    ctx.rotate(0.4636);
+    ctx.strokeStyle = `rgba(255, 205, 100, ${0.55 + pulse * 0.4})`;
+    ctx.lineWidth = 3;
+    rr(ctx, -36, -40, 72, 80, 10); ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 219, 130, .95)';
+    ctx.font = '800 10px "Baloo 2", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MCB', 0, -46);
+    ctx.restore();
+    this.addHit({ type: 'fusebox', x: fuse.x - 40, y: fuse.y - 44, w: 80, h: 88, priority: 8 });
+    ctx.restore();
+  }
+
+  drawExteriorGlow(now) {
+    const { ctx } = this;
+    const boost = this.isEvening() || state.powerTripped;
+    const alpha = boost ? 0.55 : 0.18;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    this.vehicles.forEach((vehicle) => {
+      const laneY = vehicle.lane === 0 ? -3.0 : -4.25;
+      const base = iso(vehicle.x, laneY, 0);
+      const dir = vehicle.lane === 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(base.x, base.y - 10);
+      ctx.rotate(0.4636);
+      ctx.scale(dir, 1);
+      const cone = ctx.createLinearGradient(24, 0, 128, 0);
+      cone.addColorStop(0, `rgba(255, 243, 184, ${alpha})`);
+      cone.addColorStop(1, 'rgba(255, 236, 160, 0)');
+      ctx.fillStyle = cone;
+      ctx.beginPath();
+      ctx.moveTo(22, -3);
+      ctx.lineTo(118, -30);
+      ctx.lineTo(118, 26);
+      ctx.lineTo(22, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 247, 200, ${boost ? 0.9 : 0.5})`;
+      rr(ctx, 21, -13, 4, 5, 1); ctx.fill();
+      ctx.restore();
+    });
+    [5.55, 9.95, 13.55].forEach((x) => {
+      const head = iso(x, -1.05, 0);
+      const halo = ctx.createRadialGradient(head.x + 18, head.y - 98, 2, head.x + 18, head.y - 98, 58);
+      halo.addColorStop(0, `rgba(255, 240, 168, ${boost ? 0.4 : 0.16})`);
+      halo.addColorStop(1, 'rgba(255, 235, 160, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(head.x + 18, head.y - 98, 58, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+    void now;
   }
 
   /* ---------------- rendering: walls ---------------- */
@@ -970,6 +1487,40 @@ export class Warnet2D {
 
     // router, wall mounted only after purchase
     if (state.router.owned) this.drawRouter(now);
+    this.drawFuseBox(now);
+  }
+
+  drawFuseBox(now) {
+    const { ctx } = this;
+    const p = iso(8.45, 0, 82);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(0.4636);
+    ctx.shadowColor = state.powerTripped ? 'rgba(255, 196, 92, .8)' : 'transparent';
+    ctx.shadowBlur = state.powerTripped ? 16 : 0;
+    ctx.fillStyle = '#f6f0e3';
+    ctx.strokeStyle = '#9d8464';
+    ctx.lineWidth = 2.5;
+    rr(ctx, -26, -30, 52, 60, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#e6dcc9';
+    rr(ctx, -21, -25, 42, 50, 3); ctx.fill();
+    for (let i = 0; i < 3; i += 1) {
+      ctx.fillStyle = state.powerTripped ? '#f0a08c' : '#9fd8b4';
+      rr(ctx, -14 + i * 13, -19, 9, 18, 2); ctx.fill();
+    }
+    ctx.fillStyle = state.powerTripped ? '#d45540' : '#4fa77b';
+    ctx.beginPath(); ctx.arc(0, 11, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7d6247';
+    ctx.font = '800 7px "Nunito", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MCB', 0, 24);
+    ctx.restore();
+    if (state.powerTripped) {
+      const pulse = 0.5 + Math.sin(now * 0.007) * 0.5;
+      ctx.strokeStyle = `rgba(240, 140, 90, ${0.4 + pulse * 0.5})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 34 + pulse * 4, 0, Math.PI * 2); ctx.stroke();
+    }
   }
 
   drawRouter(now) {
@@ -2121,12 +2672,23 @@ export class Warnet2D {
       if (!customer || customer.walk >= 1) return;
       const layout = BOOTH_LAYOUT[station.id];
       if (!layout) return;
-      const start = iso(ENTRANCE.x - 0.05, ENTRANCE.y + 0.4, 0);
+      const door = iso(ENTRANCE.x - 0.05, ENTRANCE.y + 0.4, 0);
+      const outside = iso(11.75, -1.2, 0);
       const end = iso(layout.x + 0.16, layout.y + 1.35, 0);
       const t = customer.walk;
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      const x = start.x + (end.x - start.x) * ease + Math.sin(ease * Math.PI) * 28;
-      const y = start.y + (end.y - start.y) * ease;
+      let x;
+      let y;
+      if (t < 0.28) {
+        const f = t / 0.28;
+        const ease = f * f * (3 - 2 * f);
+        x = outside.x + (door.x - outside.x) * ease;
+        y = outside.y + (door.y - outside.y) * ease;
+      } else {
+        const f = (t - 0.28) / 0.72;
+        const ease = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+        x = door.x + (end.x - door.x) * ease + Math.sin(ease * Math.PI) * 24;
+        y = door.y + (end.y - door.y) * ease;
+      }
       this.drawStandingCustomer(x, y, customer, now, t);
     });
   }

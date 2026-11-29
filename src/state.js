@@ -4,6 +4,14 @@ const SAVE_VERSION = 3;
 const ROOM_UPGRADE_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs', 'snack', 'ups'];
 const DECOR_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'];
 
+export const POWER_BASE_WATTS = 1300;
+export const POWER_STEPS = [
+  { watts: 1300, price: 0 },
+  { watts: 2200, price: 900000 },
+  { watts: 3500, price: 1600000 },
+  { watts: 5500, price: 2400000 },
+];
+
 export const BASE_PRICES = {
   reguler: 8000,
   vip: 12000,
@@ -121,6 +129,11 @@ const ROOM_FURNITURE_ITEMS = [
     id: 'router', kind: 'room', special: 'router', emoji: '📶', name: 'Router Wi-Fi',
     price: 180000, desc: 'Wajib untuk pelanggan online. Tanpa router, warnet belum bisa melayani game online.',
   },
+  {
+    id: 'power', kind: 'room', special: 'power', emoji: '⚡', name: 'Upgrade Daya Listrik PLN',
+    price: POWER_STEPS[1].price,
+    desc: 'Naikkan meteran 1300W → 2200W → 3500W → 5500W. Cegah MCB jeglek saat bilik, AC, dan neon menyala.',
+  },
   ...ROOM_UPGRADES.map((upgrade) => ({
     ...upgrade,
     kind: 'room',
@@ -202,6 +215,8 @@ export function defaultState() {
     decorOff: {},
     stations: makeStations(),
     router: { owned: false, online: false, drops: 0 },
+    maxPowerWatts: POWER_BASE_WATTS,
+    powerTripped: false,
     upgrades: Object.fromEntries(ROOM_UPGRADE_KEYS.map((key) => [key, false])),
     inventory: { customRig: 0, caseFan: 0 },
     buildOrders: BUILD_TEMPLATES.slice(0, 3).map((o) => ({ ...o })),
@@ -237,6 +252,9 @@ function loadGame() {
     merged.pricing = { ...fresh.pricing, ...(parsed.pricing || {}) };
     merged.staff = { ...fresh.staff, ...(parsed.staff || {}) };
     merged.decorOff = { ...fresh.decorOff, ...(parsed.decorOff || {}) };
+    const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
+    merged.maxPowerWatts = validWatts ? Number(parsed.maxPowerWatts) : POWER_BASE_WATTS;
+    merged.powerTripped = false;
     merged.warnetName = typeof parsed.warnetName === 'string' && parsed.warnetName.trim()
       ? parsed.warnetName.trim().slice(0, 18) : fresh.warnetName;
     merged.stations = fresh.stations.map((station) => {
@@ -326,6 +344,41 @@ export function hourlyRate(station) {
 
 export function decorVisible(key) {
   return Boolean(state.upgrades[key]) && !state.decorOff?.[key];
+}
+
+/* Live electrical load, in watts. Kept deliberately flat so the HUD stays cheap. */
+export function currentWatts() {
+  let watts = 110; // kasir, lampu dasar, monitor standby
+  state.stations.forEach((station) => {
+    if (!stationIsActive(station)) return;
+    watts += 230;
+    if (station.customRig) watts += 25;
+  });
+  if (decorVisible('ac')) watts += 420;
+  if (decorVisible('fan')) watts += 55;
+  if (decorVisible('neon')) watts += 70;
+  if (decorVisible('snack')) watts += 175;
+  if (state.router.owned) watts += 18;
+  return watts;
+}
+
+export function nextPowerStep() {
+  const index = POWER_STEPS.findIndex((step) => step.watts === state.maxPowerWatts);
+  return POWER_STEPS[index + 1] || null;
+}
+
+export function tripPower() {
+  if (state.powerTripped) return false;
+  state.powerTripped = true;
+  saveGame();
+  return true;
+}
+
+export function restorePower() {
+  if (!state.powerTripped) return false;
+  state.powerTripped = false;
+  saveGame();
+  return true;
 }
 
 /* 1 = fair price for the hardware, below 1 = overpriced. */
@@ -425,11 +478,17 @@ export function rollFault(station) {
   return fault;
 }
 
-export function repairStation(stationId) {
+export function repairStation(stationId, faultType = null) {
   const station = state.stations.find((s) => s.id === stationId);
   if (!station) return null;
-  const fee = station.faults.reduce((sum, fault) => sum + fault.fee, 0);
-  station.faults = [];
+  const target = faultType
+    ? station.faults.find((fault) => fault.type === faultType)
+    : null;
+  if (faultType && !target) return null;
+  const fee = target ? target.fee : station.faults.reduce((sum, fault) => sum + fault.fee, 0);
+  station.faults = faultType
+    ? station.faults.filter((fault) => fault.type !== faultType)
+    : [];
   station.condition = Math.min(100, station.condition + 12);
   state.repairsDone += 1;
   return { station, fee: fee || 500 };
@@ -456,6 +515,16 @@ export function buyFurnitureItem(itemId) {
     station.condition = Math.max(station.condition, 70);
     saveGame();
     return { ok: true, message: `${item.name} siap. Sekarang pasang PC-nya!` };
+  }
+  if (item.special === 'power') {
+    const next = nextPowerStep();
+    if (!next) return { ok: false, message: 'Daya listrik sudah maksimal 5500W.' };
+    if (state.cash < next.price) return { ok: false, message: 'Uang belum cukup untuk upgrade daya PLN.' };
+    spendCash(next.price);
+    state.maxPowerWatts = next.watts;
+    state.powerTripped = false;
+    saveGame();
+    return { ok: true, message: `Daya PLN naik ke ${next.watts}W. MCB lebih tahan beban!` };
   }
   if (item.special === 'router') {
     if (state.router.owned) return { ok: false, message: 'Router Wi-Fi sudah terpasang.' };

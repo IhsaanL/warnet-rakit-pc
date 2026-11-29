@@ -91,6 +91,8 @@ export class Workbench3D {
     this.benchPercent = 0;
     this.keys = {};
     this.mistakes = 0;
+    this.dustClean = 0;
+    this.dustDragging = false;
     this.toastTimer = null;
     this.dom = {
       title: document.getElementById('wb-title'),
@@ -106,6 +108,9 @@ export class Workbench3D {
       benchScore: document.getElementById('wb-bench-score'),
       benchLabel: document.getElementById('wb-bench-label'),
       result: document.getElementById('wb-result'),
+      dustWrap: document.getElementById('wb-dust-wrap'),
+      dustBar: document.getElementById('wb-dust-bar'),
+      dustScore: document.getElementById('wb-dust-score'),
       toast: document.getElementById('wb-toast'),
       tooltip: document.getElementById('wb-part-tooltip'),
       stepBadge: document.getElementById('wb-step-badge'),
@@ -1076,11 +1081,12 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'dust');
-    const count = 150;
+    const count = 240;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = (Math.random() - 0.5) * 0.3;
-      positions[i * 3 + 1] = (Math.random() - 0.5) * 0.28;
+      const gpuCluster = i >= count / 2;
+      positions[i * 3] = (Math.random() - 0.5) * (gpuCluster ? 0.34 : 0.3);
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 0.28 - (gpuCluster ? 0.24 : 0);
       positions[i * 3 + 2] = (Math.random() - 0.5) * 0.2;
     }
     const geo = new THREE.BufferGeometry();
@@ -1091,8 +1097,30 @@ export class Workbench3D {
     const points = new THREE.Points(geo, material);
     group.add(points);
     this.dustPoints = points;
-    const clickMesh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+
+    // fatter, softer puffs that read as volumetric dust
+    const puffCount = 70;
+    const puffPos = new Float32Array(puffCount * 3);
+    for (let i = 0; i < puffCount; i += 1) {
+      const gpuCluster = i >= puffCount / 2;
+      puffPos[i * 3] = (Math.random() - 0.5) * (gpuCluster ? 0.4 : 0.34);
+      puffPos[i * 3 + 1] = (Math.random() - 0.5) * 0.3 - (gpuCluster ? 0.24 : 0);
+      puffPos[i * 3 + 2] = (Math.random() - 0.5) * 0.24;
+    }
+    const puffGeo = new THREE.BufferGeometry();
+    puffGeo.setAttribute('position', new THREE.BufferAttribute(puffPos, 3));
+    const puffMat = new THREE.PointsMaterial({
+      color: 0xe5d7bd, size: 0.05, transparent: true, opacity: 0.26, depthWrite: false, sizeAttenuation: true,
+    });
+    const puff = new THREE.Points(puffGeo, puffMat);
+    group.add(puff);
+    this.dustPuff = puff;
+
+    const clickMesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
     group.add(clickMesh);
+    const gpuHit = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    gpuHit.position.set(0, -0.24, 0);
+    group.add(gpuHit);
     this.dustClick = clickMesh;
     return group;
   }
@@ -1193,6 +1221,9 @@ export class Workbench3D {
     this.stress = null;
     this.benchPercent = 0;
     this.mistakes = 0;
+    this.dustClean = 0;
+    this.dustDragging = false;
+    if (this.dom.dustWrap) this.dom.dustWrap.hidden = true;
     this.tweens = [];
     this.dom.toast?.classList.remove('show');
     this.steps = job.mode === 'repair' ? this.makeRepairSteps(job.station) : this.makeBuildSteps(job.order);
@@ -1219,7 +1250,7 @@ export class Workbench3D {
     }
     this.faultTypes = types;
     const defs = {
-      dust: { key: 'dust', tool: 'air', action: 'fix-dust', label: 'Bersihkan debu heatsink', hint: 'Pilih Compressed Air, lalu klik awan debu di cooler.' },
+      dust: { key: 'dust', tool: 'air', action: 'fix-dust', label: 'Bersihkan debu heatsink & fan GPU', hint: 'Pilih Compressed Air, tahan & geser nozzle di awan debu sampai 100%.' },
       paste: { key: 'cpu', tool: 'paste', action: 'fix-paste', label: 'Ganti thermal paste kering', hint: 'Pilih Thermal Paste, lalu klik CPU yang terbuka.' },
       ram: { key: 'ram', tool: null, action: 'fix-ram', label: 'Duduk-kan RAM sampai clip klik', hint: 'Klik pasangan RAM yang miring untuk snap kembali.' },
       cable: { key: 'cable', tool: 'cable', action: 'fix-cable', label: 'Sambung kabel yang longgar', hint: 'Pilih Kabel, lalu klik konektor longgar di samping PSU.' },
@@ -1335,9 +1366,14 @@ export class Workbench3D {
     part.looseCable.visible = types.has('cable');
     part.dust.visible = types.has('dust');
     if (part.dust.visible) {
+      this.dustClean = 0;
       if (this.dustPoints.material) {
         this.dustPoints.material.opacity = 0.85;
         this.dustPoints.visible = true;
+      }
+      if (this.dustPuff?.material) {
+        this.dustPuff.material.opacity = 0.26;
+        this.dustPuff.visible = true;
       }
       part.dust.scale.setScalar(1);
     }
@@ -1413,6 +1449,12 @@ export class Workbench3D {
     if (this.dom.benchBar) this.dom.benchBar.style.width = `${this.benchPercent}%`;
     if (this.dom.benchScore) this.dom.benchScore.textContent = `${Math.round(this.benchPercent)}%`;
     if (this.dom.benchLabel) this.dom.benchLabel.textContent = stressRunning ? 'Uji beban CPU + GPU…' : 'Stress test 10 detik';
+    const dustStep = step?.action === 'fix-dust' && !this.completed;
+    if (this.dom.dustWrap) this.dom.dustWrap.hidden = !dustStep;
+    if (dustStep) {
+      if (this.dom.dustBar) this.dom.dustBar.style.width = `${Math.round(this.dustClean)}%`;
+      if (this.dom.dustScore) this.dom.dustScore.textContent = `${Math.round(this.dustClean)}%`;
+    }
     if (this.dom.result) {
       if (this.completed) {
         this.dom.result.textContent = this.mode === 'repair'
@@ -1460,6 +1502,55 @@ export class Workbench3D {
     audio.play('click');
   }
 
+  advanceDust(event) {
+    const step = this.steps[this.stepIndex];
+    if (!step || step.action !== 'fix-dust' || this.completed) {
+      this.dustDragging = false;
+      return;
+    }
+    const hit = this.raycastAt(event, 'dust');
+    if (!hit || hit.key !== 'dust') {
+      this.dustLastX = event.clientX;
+      this.dustLastY = event.clientY;
+      return;
+    }
+    const dist = Math.hypot(event.clientX - (this.dustLastX || event.clientX), event.clientY - (this.dustLastY || event.clientY));
+    this.dustLastX = event.clientX;
+    this.dustLastY = event.clientY;
+    if (dist < 1) return;
+    this.dustClean = Math.min(100, this.dustClean + dist * 0.32 + 0.4);
+    const remain = 1 - this.dustClean / 100;
+    if (this.dustPoints?.material) this.dustPoints.material.opacity = 0.85 * remain;
+    if (this.dustPuff?.material) {
+      this.dustPuff.material.opacity = 0.26 * remain;
+      this.dustPuff.scale.setScalar(0.72 + remain * 0.55);
+    }
+    if (this.parts?.dust) this.parts.dust.scale.setScalar(0.75 + remain * 0.25);
+    this.setFanSpeed(1.2 + 4.2 * (this.dustClean / 100));
+    if (this.dom.dustBar) this.dom.dustBar.style.width = `${Math.round(this.dustClean)}%`;
+    if (this.dom.dustScore) this.dom.dustScore.textContent = `${Math.round(this.dustClean)}%`;
+    if (this.dustClean >= 100) this.finishDustStep();
+  }
+
+  finishDustStep() {
+    const step = this.steps[this.stepIndex];
+    if (!step || step.action !== 'fix-dust' || this.completed) return;
+    this.dustDragging = false;
+    this.dustClean = 100;
+    if (this.parts?.dust) this.parts.dust.visible = false;
+    if (this.dom.dustWrap) this.dom.dustWrap.hidden = true;
+    this.setFanSpeed(4.2);
+    this.caseLed.material.color.set(0x7fe0c2);
+    this.stepIndex += 1;
+    this.updateUI();
+    this.refreshStepVisual();
+    audio.play('post');
+    this.showToast('Bersih! Debu heatsink & fan GPU hilang.', 'good');
+    if (this.stepIndex >= this.steps.length - 1 && this.dom.result) {
+      this.dom.result.textContent = 'Rakitan lengkap. Jalankan POST Test.';
+    }
+  }
+
   completeCurrentStep() {
     const step = this.steps[this.stepIndex];
     if (!step || this.completed) return;
@@ -1468,6 +1559,11 @@ export class Workbench3D {
       this.mistakes += 1;
       this.showToast(`Pilih ${TOOL_NAMES[step.tool]} dulu.`, 'bad');
       audio.play('error');
+      return;
+    }
+    if (step.action === 'fix-dust') {
+      if (this.dom.dustWrap) this.dom.dustWrap.hidden = false;
+      this.showToast('Tahan & geser Compressed Air di awan debu sampai 100%.', '');
       return;
     }
     this.busy = true;
@@ -1894,6 +1990,12 @@ export class Workbench3D {
       this.pointer.y = event.clientY;
       const hit = hoverAt(event);
       this.pointer.hitPart = Boolean(hit);
+      if (hit && hit.key === 'dust' && this.steps[this.stepIndex]?.action === 'fix-dust' && this.currentTool === 'air') {
+        this.dustDragging = true;
+        this.dustLastX = event.clientX;
+        this.dustLastY = event.clientY;
+        audio.play('air');
+      }
       if (hit) {
         // Component drag / click must never orbit the camera.
         this.dragLocked = true;
@@ -1911,6 +2013,7 @@ export class Workbench3D {
         if (Math.hypot(event.clientX - this.pointer.startX, event.clientY - this.pointer.startY) > 4) {
           this.pointer.dragged = true;
         }
+        if (this.dustDragging) this.advanceDust(event);
         return;
       }
       const hit = hoverAt(event);
@@ -1920,8 +2023,10 @@ export class Workbench3D {
     bind(canvas, 'pointerup', (event) => {
       if (!this.pointer.down) return;
       this.pointer.down = false;
+      const wasDust = this.dustDragging;
+      this.dustDragging = false;
       try { canvas.releasePointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
-      const shouldPick = this.pointer.hitPart && !this.pointer.dragged;
+      const shouldPick = this.pointer.hitPart && !this.pointer.dragged && !wasDust;
       this.pointer.hitPart = false;
       releaseLock();
       if (shouldPick) {
@@ -1938,6 +2043,7 @@ export class Workbench3D {
     bind(canvas, 'pointercancel', () => {
       this.pointer.down = false;
       this.pointer.hitPart = false;
+      this.dustDragging = false;
       releaseLock();
     });
     bind(canvas, 'pointerleave', () => {
