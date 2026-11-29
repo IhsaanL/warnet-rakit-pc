@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#fff4dc" />
+  <meta name="description" content="Warnet & Rakit PC Simulator — kelola warnet cozy dan rakit PC 3D." />
+  <title>Warnet &amp; Rakit PC Simulator</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🖥️%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="title-screen" class="title-screen" role="dialog" aria-modal="true" aria-labelledby="title-heading">
+    <div class="title-sun" aria-hidden="true"></div>
+    <div class="title-cloud cloud-a" aria-hidden="true"></div>
+    <div class="title-cloud cloud-b" aria-hidden="true"></div>
+    <div class="title-cloud cloud-c" aria-hidden="true"></div>
+    <div class="title-card">
+      <div class="title-logo" aria-hidden="true">🖥️</div>
+      <p class="title-eyebrow">Cozy Business Simulator</p>
+      <h1 id="title-heading">Warnet &amp; Rakit PC</h1>
+      <p class="title-sub">Mulai dari ruko kosong. Servis PC, beli meja, pasang rig, lalu bangun warnet impian sampai 6 bilik VIP.</p>
+      <div class="title-loading">
+        <div class="title-loading-head">
+          <span id="loading-status">Menyiapkan ruko kosong…</span>
+          <strong id="loading-percent">0%</strong>
+        </div>
+        <div class="title-track" role="progressbar" aria-label="Memuat game" aria-valuemin="0" aria-valuemax="100">
+          <div id="loading-bar" class="title-bar"></div>
+        </div>
+      </div>
+      <div class="title-actions">
+        <button id="btn-new-game" class="btn btn-orange title-btn" type="button" disabled>🏚️ Mulai dari 0 (New Game)</button>
+        <button id="btn-continue-save" class="btn btn-mint title-btn" type="button" disabled>💾 Lanjutkan Save</button>
+      </div>
+      <p class="title-foot">💾 Auto-save browser · 🪑 Toko furnitur · 🔧 Rakit PC 3D</p>
+    </div>
+  </div>
+
+  <div class="sun-wash" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">🖥️</span>
+      <div>
+        <h1>Warnet &amp; Rakit PC</h1>
+        <p class="brand-tag">Simulator</p>
+      </div>
+    </div>
+
+    <div class="stats" aria-label="Statistik warnet">
+      <div class="stat stat-cash" title="Uang tunai">
+        <span class="stat-ico" aria-hidden="true">💰</span>
+        <span class="stat-label">Kas</span>
+        <strong id="hud-cash">Rp 3.500.000</strong>
+      </div>
+      <div class="stat" title="Reputasi">
+        <span class="stat-ico" aria-hidden="true">⭐</span>
+        <span class="stat-label">Reputasi</span>
+        <strong id="hud-reputation">3.0</strong>
+      </div>
+      <div class="stat" title="Pelanggan hari ini">
+        <span class="stat-ico" aria-hidden="true">🧑‍🤝‍🧑</span>
+        <span class="stat-label">Pelanggan</span>
+        <strong id="hud-customers">0</strong>
+      </div>
+      <div class="stat" title="Hari ke">
+        <span class="stat-ico" aria-hidden="true">☀️</span>
+        <span class="stat-label">Hari</span>
+        <strong id="hud-day">1</strong>
+      </div>
+    </div>
+
+    <nav class="top-actions" aria-label="Aksi utama">
+      <button id="btn-floor-mode" class="btn btn-chip is-active" type="button">🏡 Lantai Warnet</button>
+      <button id="btn-open-workbench" class="btn btn-chip" type="button">🔧 Meja Rakit</button>
+      <button id="btn-shop" class="btn btn-chip" type="button">🛍️ Toko</button>
+      <button id="btn-furniture" class="btn btn-chip" type="button">🪑 Furnitur &amp; Ruko</button>
+      <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
+      <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
+    </nav>
+  </header>
+
+  <main id="game-root">
+    <section id="floor-view" class="view view-floor" aria-label="Lantai warnet isometrik">
+      <div id="warnet-frame" class="warnet-frame">
+        <canvas id="warnet-canvas" width="1200" height="720" aria-label="Canvas lantai warnet. Klik meja, router, atau gelembung pesanan untuk berinteraksi."></canvas>
+        <div id="floor-status" class="floor-status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="floor-status-text">Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.</span>
+        </div>
+        <div id="event-feed" class="event-feed" aria-live="polite"></div>
+        <div class="floor-actions">
+          <button id="btn-call-customer" class="btn btn-wood" type="button">📣 Tarik Pelanggan</button>
+          <button id="btn-clean-all" class="btn btn-mint" type="button">🧹 Bersihkan Ringan</button>
+        </div>
+      </div>
+
+      <aside id="station-panel" class="side-panel" hidden aria-live="polite">
+        <button id="btn-panel-close" class="btn btn-icon panel-close" type="button" aria-label="Tutup panel">✕</button>
+        <h2 id="panel-title">Meja</h2>
+        <div id="panel-body" class="panel-body"></div>
+        <div id="panel-actions" class="panel-actions"></div>
+      </aside>
+
+      <div class="legend" aria-hidden="true">
+        <span>🪑 Beli bilik di Furnitur &amp; Ruko</span>
+        <span>💡 Klik meja untuk servis</span>
+        <span>💬 Klik pesanan</span>
+        <span>📶 Klik router</span>
+      </div>
+    </section>
+
+    <section id="workbench-view" class="view view-workbench" aria-label="Meja kerja 3D" hidden>
+      <div id="workbench-canvas-wrap" class="workbench-canvas-wrap"></div>
+      <div class="workbench-hud">
+        <header class="wb-head">
+          <div>
+            <p class="eyebrow">Meja Rakit / Servis</p>
+            <h2 id="wb-title">Bongkar &amp; Rakit</h2>
+            <p id="wb-job" class="wb-job">Pilih meja warnet yang rusak atau ambil pesanan rakit.</p>
+          </div>
+          <button id="wb-exit" class="btn btn-soft" type="button">← Kembali ke Warnet</button>
+        </header>
+
+        <div class="wb-camera" role="group" aria-label="Kamera meja rakit">
+          <button id="wb-cam-front" class="btn wb-cam-btn" type="button">🖥️ Depan / Motherboard</button>
+          <button id="wb-cam-back" class="btn wb-cam-btn" type="button">🔌 Belakang / Kabel PSU</button>
+          <button id="wb-cam-top" class="btn wb-cam-btn" type="button">🌀 Atas / Cooler</button>
+          <button id="wb-cam-reset" class="btn wb-cam-btn" type="button">🎯 Reset Kamera</button>
+        </div>
+
+        <div class="wb-left card">
+          <h3>📋 Langkah Kerja</h3>
+          <ol id="wb-task-list" class="task-list"></ol>
+          <div class="wb-progress">
+            <span>Progres</span>
+            <div class="progress-track"><div id="wb-progress-bar" class="progress-bar"></div></div>
+            <strong id="wb-progress-text">0%</strong>
+          </div>
+        </div>
+
+        <div class="wb-right">
+          <div class="card wb-tools">
+            <h3>🧰 Alat</h3>
+            <div class="tool-grid" role="toolbar" aria-label="Pilih alat">
+              <button class="btn tool-btn" id="tool-air" data-tool="air" type="button">💨 Compressed Air</button>
+              <button class="btn tool-btn" id="tool-paste" data-tool="paste" type="button">🧴 Thermal Paste</button>
+              <button class="btn tool-btn" id="tool-screw" data-tool="screw" type="button">🪛 Obeng</button>
+              <button class="btn tool-btn" id="tool-cable" data-tool="cable" type="button">🔌 Kabel</button>
+              <button class="btn tool-btn" id="tool-power" data-tool="power" type="button">⚡ Tes Daya</button>
+            </div>
+            <p id="wb-hint" class="hint">Pilih alat, lalu klik komponen yang menyala di dalam casing.</p>
+          </div>
+          <div class="card wb-test">
+            <div class="test-row">
+              <button id="wb-post" class="btn btn-mint" type="button" disabled>🔊 POST Test</button>
+              <button id="wb-benchmark" class="btn btn-orange" type="button" disabled>🔥 Stress 10s</button>
+            </div>
+            <div id="wb-bench-wrap" class="bench-wrap" hidden>
+              <div class="bench-label"><span id="wb-bench-label">Stress test</span><strong id="wb-bench-score">0%</strong></div>
+              <div class="progress-track"><div id="wb-bench-bar" class="progress-bar hot"></div></div>
+            </div>
+            <p class="hint" id="wb-result" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <div class="wb-tipbar">
+          <span>🖱️ Klik komponen untuk berinteraksi</span>
+          <span>🔄 Drag putar · klik kanan geser · scroll zoom</span>
+          <span>🖱️🖱️ Dobel klik komponen untuk fokus kamera</span>
+        </div>
+        <div id="wb-toast" class="wb-toast" aria-live="polite"></div>
+        <div id="wb-part-tooltip" class="wb-part-tooltip" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="jobs-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="jobs-title">
+    <div class="modal-card jobs-card">
+      <button id="btn-jobs-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup pekerjaan">✕</button>
+      <h2 id="jobs-title">🔧 Meja Rakit &amp; Servis</h2>
+      <p class="modal-sub">Pilih PC warnet yang perlu diservis, atau ambil pesanan rakitan dari pelanggan.</p>
+      <h3 class="jobs-section-title">🛠️ Servis Warnet</h3>
+      <div id="jobs-repair-list" class="jobs-list"></div>
+      <h3 class="jobs-section-title">📦 Pesanan Rakit Customer</h3>
+      <div id="jobs-build-list" class="jobs-list"></div>
+    </div>
+  </div>
+
+  <div id="shop-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="shop-title">
+    <div class="modal-card shop-card">
+      <button id="btn-shop-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup toko">✕</button>
+      <h2 id="shop-title">🛍️ Toko Cozy Warnet</h2>
+      <p class="modal-sub">Belanja komponen, dekorasi, dan upgrade meja biar pelanggan makin betah.</p>
+      <div id="shop-grid" class="shop-grid"></div>
+      <p id="shop-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <div id="furniture-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="furniture-title">
+    <div class="modal-card furniture-card">
+      <button id="btn-furniture-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup toko furnitur">✕</button>
+      <h2 id="furniture-title">🪑 Toko Furnitur &amp; Ruko</h2>
+      <p class="modal-sub">Beli meja &amp; kursi bilik, pasang PC, lalu lengkapi router dan dekorasi ruko. Furniture langsung muncul di lantai warnet.</p>
+      <div id="furniture-grid" class="shop-grid furniture-grid"></div>
+      <p id="furniture-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <div id="help-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal-card help-card">
+      <button id="btn-help-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup bantuan">✕</button>
+      <h2 id="help-title">❔ Cara Main</h2>
+      <div class="help-grid">
+        <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 3.500.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
+        <article><h3>🪑 Furnitur &amp; Ruko</h3><p>Bilik Reguler dan VIP masing-masing butuh meja &amp; kursi dulu sebelum PC dipasang. Router Wi-Fi wajib agar pelanggan online datang. Rak mie &amp; kulkas membuka pesanan, dekorasi menaikkan kenyamanan.</p></article>
+        <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
+        <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Gunakan save v2 baru; save lama dari versi pre-built diabaikan.</p></article>
+      </div>
+      <button id="btn-reset" class="btn btn-danger" type="button">Mulai Ulang Warnet</button>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

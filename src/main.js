@@ -1,0 +1,842 @@
+/* Wiring: warnet floor, job picker, furniture, shop, station panel, 3D bench, title screen. */
+import {
+  state, saveGame, resetGame, formatRupiah, addCash, spendCash, hourlyRate,
+  repairStation, upgradeCondition, installCustomRig, installCaseFan,
+  buyShopItem, ensureBuildOrders, completeBuildOrder, acceptBuildOrder,
+  cancelActiveOrder, nextDay, SHOP_ITEMS, FURNITURE_ITEMS,
+  buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
+} from './state.js';
+import { createWarnet } from './warnet2d.js';
+import { createWorkbench } from './workbench3d.js';
+import { audio } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const dom = {
+  floorView: $('floor-view'),
+  workbenchView: $('workbench-view'),
+  workbenchWrap: $('workbench-canvas-wrap'),
+  warnetCanvas: $('warnet-canvas'),
+  stationPanel: $('station-panel'),
+  panelTitle: $('panel-title'),
+  panelBody: $('panel-body'),
+  panelActions: $('panel-actions'),
+  hudCash: $('hud-cash'),
+  hudReputation: $('hud-reputation'),
+  hudCustomers: $('hud-customers'),
+  hudDay: $('hud-day'),
+  btnFloorMode: $('btn-floor-mode'),
+  btnOpenWorkbench: $('btn-open-workbench'),
+  btnShop: $('btn-shop'),
+  btnFurniture: $('btn-furniture'),
+  btnSound: $('btn-sound'),
+  btnHelp: $('btn-help'),
+  btnCallCustomer: $('btn-call-customer'),
+  btnCleanAll: $('btn-clean-all'),
+  jobsModal: $('jobs-modal'),
+  jobsRepairList: $('jobs-repair-list'),
+  jobsBuildList: $('jobs-build-list'),
+  shopModal: $('shop-modal'),
+  shopGrid: $('shop-grid'),
+  shopNote: $('shop-note'),
+  furnitureModal: $('furniture-modal'),
+  furnitureGrid: $('furniture-grid'),
+  furnitureNote: $('furniture-note'),
+  helpModal: $('help-modal'),
+  titleScreen: $('title-screen'),
+  loadingBar: $('loading-bar'),
+  loadingPercent: $('loading-percent'),
+  loadingStatus: $('loading-status'),
+  btnNewGame: $('btn-new-game'),
+  btnContinue: $('btn-continue-save'),
+  toastStack: $('toast-stack'),
+  btnPost: $('wb-post'),
+  btnBenchmark: $('wb-benchmark'),
+  btnExit: $('wb-exit'),
+};
+
+let mode = 'floor';
+let warnet = null;
+let workbench = null;
+let workbenchJob = null;
+let closeJobTimer = 0;
+let selectedStationId = null;
+let dayClock = 0;
+let hudClock = 0;
+let saveClock = 0;
+let lastFrame = performance.now();
+let started = false;
+let loadingDone = false;
+
+/* ---------------- toast + hud ---------------- */
+function toast(text, tone = '') {
+  if (!dom.toastStack) return;
+  const item = document.createElement('div');
+  item.className = `toast ${tone}`.trim();
+  item.textContent = text;
+  dom.toastStack.appendChild(item);
+  while (dom.toastStack.children.length > 4) dom.toastStack.firstElementChild?.remove();
+  window.setTimeout(() => {
+    item.classList.add('is-out');
+    window.setTimeout(() => item.remove(), 260);
+  }, 3600);
+}
+
+function refreshHud() {
+  if (dom.hudCash) dom.hudCash.textContent = formatRupiah(state.cash);
+  if (dom.hudReputation) dom.hudReputation.textContent = state.reputation.toFixed(1);
+  if (dom.hudCustomers) dom.hudCustomers.textContent = String(state.customersServed);
+  if (dom.hudDay) dom.hudDay.textContent = String(state.day);
+}
+
+function refreshSound() {
+  if (!dom.btnSound) return;
+  dom.btnSound.textContent = audio.enabled ? '🔊' : '🔇';
+  dom.btnSound.setAttribute('aria-label', audio.enabled ? 'Matikan suara' : 'Nyalakan suara');
+  dom.btnSound.setAttribute('aria-pressed', String(audio.enabled));
+  dom.btnSound.title = audio.enabled ? 'Suara aktif' : 'Suara mati';
+}
+
+/* ---------------- modals ---------------- */
+function closeModals() {
+  [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.helpModal].forEach((modal) => {
+    if (modal) modal.hidden = true;
+  });
+}
+
+function openModal(modal) {
+  closeModals();
+  if (dom.stationPanel) dom.stationPanel.hidden = true;
+  if (modal) modal.hidden = false;
+}
+
+function openJobs() {
+  if (mode === 'workbench') return;
+  ensureBuildOrders();
+  renderJobs();
+  openModal(dom.jobsModal);
+}
+
+function openShop() {
+  renderShop();
+  openModal(dom.shopModal);
+}
+
+function openFurniture() {
+  renderFurniture();
+  openModal(dom.furnitureModal);
+}
+
+function openHelp() {
+  openModal(dom.helpModal);
+}
+
+/* ---------------- jobs ---------------- */
+function renderJobs() {
+  const broken = state.stations.filter((station) => stationIsActive(station) && station.faults.length);
+  if (dom.jobsRepairList) {
+    dom.jobsRepairList.innerHTML = broken.length
+      ? broken.map((station) => {
+        const fee = station.faults.reduce((sum, fault) => sum + fault.fee, 0);
+        const faults = station.faults.map((fault) => `${fault.icon} ${fault.label}`).join(' · ');
+        return `
+          <button class="job-option" type="button" data-repair-id="${station.id}">
+            <span class="job-emoji">🛠️</span>
+            <span>
+              <strong>${station.name} · ${station.tier === 'vip' ? 'VIP' : 'Reguler'}</strong>
+              <small>${faults}</small>
+              <small>Biaya servis ${formatRupiah(fee)} · kondisi ${Math.round(station.condition)}%</small>
+            </span>
+          </button>`;
+      }).join('')
+      : '<p class="job-empty">Belum ada PC rusak. Servis pelanggan akan muncul di sini.</p>';
+  }
+
+  const orders = state.buildOrders || [];
+  if (dom.jobsBuildList) {
+    dom.jobsBuildList.innerHTML = orders.length
+      ? orders.map((order) => `
+          <button class="job-option" type="button" data-build-id="${order.id}">
+            <span class="job-emoji">${order.emoji}</span>
+            <span>
+              <strong>${order.title}</strong>
+              <small>${order.customer} · target ${order.target} · budget Rp ${order.budget} juta</small>
+              <small>Upah ${formatRupiah(order.payout)} · reputasi +${order.rep.toFixed(2)}</small>
+            </span>
+          </button>`).join('')
+      : '<p class="job-empty">Belum ada pesanan. Kembali lagi nanti.</p>';
+  }
+}
+
+function startRepair(stationId) {
+  const station = state.stations.find((entry) => entry.id === stationId);
+  if (!station || !stationIsActive(station) || !station.faults.length) {
+    toast('PC itu sudah sehat.', 'bad');
+    return;
+  }
+  openWorkbench({ mode: 'repair', station });
+}
+
+function startBuild(orderId) {
+  const order = acceptBuildOrder(orderId);
+  if (!order) {
+    toast('Pesanan tidak tersedia.', 'bad');
+    return;
+  }
+  openWorkbench({ mode: 'build', order });
+}
+
+/* ---------------- station panel ---------------- */
+function addPanelAction(label, cls, handler, disabled = false) {
+  if (!dom.panelActions) return null;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `btn ${cls}`;
+  button.textContent = label;
+  button.disabled = disabled;
+  button.addEventListener('click', handler);
+  dom.panelActions.appendChild(button);
+  return button;
+}
+
+function renderStationPanel(station) {
+  if (!station) return;
+  selectedStationId = station.id;
+  const customer = station.customer;
+  const faults = station.faults || [];
+  const rate = hourlyRate(station);
+  const condition = Math.round(station.condition);
+  if (dom.panelTitle) dom.panelTitle.textContent = `${station.name} ${station.tier === 'vip' ? '· VIP' : ''}`;
+
+  if (!station.owned) {
+    if (dom.panelBody) {
+      dom.panelBody.innerHTML = '<p>Bilik ini belum punya meja. Buka <strong>Toko Furnitur &amp; Ruko</strong> untuk membelinya.</p>';
+    }
+    if (dom.panelActions) {
+      dom.panelActions.replaceChildren();
+      addPanelAction('🪑 Buka Toko Furnitur', 'btn-wood', openFurniture);
+      addPanelAction('Tutup Panel', 'btn-soft', () => { dom.stationPanel.hidden = true; });
+    }
+    if (dom.stationPanel) dom.stationPanel.hidden = false;
+    return;
+  }
+
+  if (!station.hasPC) {
+    if (dom.panelBody) {
+      dom.panelBody.innerHTML = `
+        <div class="pill-row">
+          <span class="pill good">Meja &amp; kursi siap</span>
+          <span class="pill">PC belum dipasang</span>
+        </div>
+        <p>Bilik ini sudah punya meja dan kursi, tetapi belum ada PC. Pasang PC agar pelanggan bisa duduk dan membayar.</p>
+        <p class="panel-note">Harga PC bilik ${formatRupiah(station.pcPrice || 900000)}. Setelah terpasang, bilik ini langsung aktif.</p>`;
+    }
+    if (dom.panelActions) {
+      dom.panelActions.replaceChildren();
+      addPanelAction(`🖥️ Pasang PC · ${formatRupiah(station.pcPrice || 900000)}`, 'btn-orange', () => {
+        const result = installBoothPC(station.id);
+        toast(result.message, result.ok ? 'good' : 'bad');
+        if (result.ok) {
+          audio.play('post');
+          refreshHud();
+          renderFurniture();
+          renderJobs();
+          renderStationPanel(station);
+        }
+      });
+      addPanelAction('Tutup Panel', 'btn-soft', () => { dom.stationPanel.hidden = true; });
+    }
+    if (dom.stationPanel) dom.stationPanel.hidden = false;
+    return;
+  }
+
+  const pills = [
+    `<span class="pill cyan">${formatRupiah(rate)}/jam</span>`,
+    `<span class="pill ${condition > 65 ? 'good' : 'bad'}">Kondisi ${condition}%</span>`,
+    station.customRig ? '<span class="pill good">Rig Custom</span>' : '',
+    station.caseFan ? '<span class="pill cyan">Fan Cozy</span>' : '',
+    `<span class="pill ${customer ? 'good' : ''}">${customer ? 'Terisi' : 'Kosong'}</span>`,
+  ].filter(Boolean).join('');
+
+  let body = `<div class="pill-row">${pills}</div>`;
+  if (customer) {
+    const happiness = Math.max(0, Math.round(customer.happiness));
+    body += `
+      <div class="customer-line">
+        <span class="avatar-dot">🧑</span>
+        <div>
+          <strong>${customer.name}</strong><br />
+          <span>Bahagia ${happiness}% · ${Math.floor(station.minutes / 60)}m ${Math.floor(station.minutes % 60)}s</span>
+        </div>
+      </div>
+      <div class="happiness-track"><div class="happiness-fill" style="width:${happiness}%"></div></div>`;
+    if (customer.order) {
+      const patience = Math.max(0, Math.round((customer.order.patience / customer.order.maxPatience) * 100));
+      body += `<p>${customer.order.icon} Pesanan <strong>${customer.order.label}</strong> menunggu · sabar ${patience}%</p>`;
+    }
+  } else {
+    body += '<p>Booth kosong dan siap menerima pelanggan berikutnya.</p>';
+  }
+
+  if (faults.length) {
+    body += '<p><strong>Kerusakan:</strong></p><div class="pill-row">'
+      + faults.map((fault) => `<span class="pill bad">${fault.icon} ${fault.label}</span>`).join('')
+      + '</div>';
+    const fee = faults.reduce((sum, fault) => sum + fault.fee, 0);
+    body += `<p class="panel-note">Biaya servis ${formatRupiah(fee)}. Bawa PC ke meja rakit untuk memperbaikinya.</p>`;
+  } else if (!customer) {
+    body += '<p class="panel-note">Bersih dan siap dipakai. Upgrade kondisi biar pelanggan makin betah.</p>';
+  }
+  if (dom.panelBody) dom.panelBody.innerHTML = body;
+
+  if (dom.panelActions) {
+    dom.panelActions.replaceChildren();
+
+    if (faults.length) {
+      addPanelAction('🛠️ Servis di Meja Rakit', 'btn-orange', () => {
+        dom.stationPanel.hidden = true;
+        startRepair(station.id);
+      });
+    } else {
+      if (condition < 100) {
+        addPanelAction('✨ Poles & Tune-up · Rp 650', 'btn-mint', () => {
+          if (!spendCash(650)) {
+            toast('Uang belum cukup untuk tune-up.', 'bad');
+            return;
+          }
+          upgradeCondition(station.id);
+          audio.play('ratchet');
+          toast(`${station.name} lebih sehat!`, 'good');
+          saveGame();
+          refreshHud();
+          renderStationPanel(station);
+        });
+      }
+      if (!station.caseFan && (state.inventory.caseFan || 0) > 0) {
+        addPanelAction('🌀 Pasang Fan RGB Cozy', 'btn-wood', () => {
+          if (installCaseFan(station.id)) {
+            audio.play('cable');
+            toast(`Fan cozy terpasang di ${station.name}.`, 'good');
+            refreshHud();
+            renderStationPanel(station);
+          }
+        });
+      }
+      if (station.tier === 'vip' && !station.customRig && state.inventory.customRig > 0) {
+        addPanelAction('🖥️ Pasang Rig Custom VIP', 'btn-orange', () => {
+          if (installCustomRig(station.id)) {
+            audio.play('post');
+            toast(`${station.name} kini pakai rig custom! Tarif 2x.`, 'good');
+            refreshHud();
+            renderStationPanel(station);
+          }
+        });
+      }
+    }
+    addPanelAction('Tutup Panel', 'btn-soft', () => { dom.stationPanel.hidden = true; });
+  }
+  if (dom.stationPanel) dom.stationPanel.hidden = false;
+}
+
+/* ---------------- component shop ---------------- */
+function renderShop() {
+  if (!dom.shopGrid) return;
+  dom.shopGrid.innerHTML = SHOP_ITEMS.map((item) => {
+    const owned = !item.repeat && Boolean(state.upgrades[item.id]);
+    const stock = item.id === 'customRig'
+      ? (state.inventory.customRig || 0)
+      : item.id === 'caseFan' ? (state.inventory.caseFan || 0) : 0;
+    const stockText = item.repeat && stock > 0 ? ` · stok ${stock}` : '';
+    return `
+      <article class="shop-item">
+        <h3><span aria-hidden="true">${item.emoji}</span> ${item.name}</h3>
+        <p>${item.desc}${stockText}</p>
+        <div class="shop-meta">
+          <span class="shop-price">${formatRupiah(item.price)}</span>
+          <button class="btn ${item.repeat ? 'btn-mint' : 'btn-wood'}" type="button"
+            data-buy="${item.id}" ${owned ? 'disabled' : ''}>${owned ? 'Terpasang' : 'Beli'}</button>
+        </div>
+      </article>`;
+  }).join('');
+}
+
+function buyItem(itemId) {
+  const result = buyShopItem(itemId);
+  if (dom.shopNote) dom.shopNote.textContent = result.message;
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (result.ok) {
+    audio.play('cash');
+    refreshHud();
+    renderShop();
+  }
+}
+
+/* ---------------- furniture shop ---------------- */
+function renderFurniture(message = '') {
+  if (!dom.furnitureGrid) return;
+  dom.furnitureGrid.innerHTML = FURNITURE_ITEMS.map((item) => {
+    let owned = false;
+    let action = 'Beli';
+    let price = item.price;
+    let disabled = false;
+    let dataset = `data-buy-furniture="${item.id}"`;
+    let tone = 'btn-wood';
+    let badge = item.kind === 'booth' ? 'Bilik' : 'Ruko';
+
+    if (item.kind === 'booth') {
+      const station = state.stations.find((entry) => entry.id === item.stationId);
+      if (station?.hasPC) {
+        owned = true;
+        action = 'PC Aktif';
+        disabled = true;
+        price = 0;
+        tone = 'btn-mint';
+        badge = station.tier === 'vip' ? 'Bilik VIP' : 'Bilik Reguler';
+      } else if (station?.owned) {
+        action = 'Pasang PC';
+        price = station.pcPrice || 900000;
+        dataset = `data-install-pc="${station.id}"`;
+        tone = 'btn-mint';
+      }
+    } else if (item.special === 'router') {
+      owned = state.router.owned;
+      action = owned ? 'Terpasang' : 'Beli';
+      disabled = owned;
+      if (owned) { price = 0; tone = 'btn-mint'; }
+    } else {
+      owned = Boolean(state.upgrades[item.upgrade || item.id]);
+      action = owned ? 'Terpasang' : 'Beli';
+      disabled = owned;
+      if (owned) { price = 0; tone = 'btn-mint'; }
+    }
+
+    const meta = owned && price === 0
+      ? '<span class="shop-price is-owned">Siap dipakai</span>'
+      : `<span class="shop-price">${formatRupiah(price)}</span>`;
+    return `
+      <article class="shop-item ${owned ? 'is-owned' : ''}">
+        <span class="furniture-badge">${badge}</span>
+        <h3><span aria-hidden="true">${item.emoji}</span> ${item.name}</h3>
+        <p>${item.desc}</p>
+        <div class="shop-meta">
+          ${meta}
+          <button class="btn ${tone}" type="button" ${dataset} ${disabled ? 'disabled' : ''}>${action}</button>
+        </div>
+      </article>`;
+  }).join('');
+
+  const activeBooths = state.stations.filter(stationIsActive).length;
+  const comfort = comfortRating().toFixed(2);
+  if (dom.furnitureNote) {
+    dom.furnitureNote.textContent = message || `Kenyamanan ${comfort}× · ${activeBooths} bilik aktif · ${state.router.owned ? 'Wi-Fi siap' : 'Wi-Fi belum ada'}`;
+  }
+}
+
+function buyFurniture(itemId) {
+  const result = buyFurnitureItem(itemId);
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (result.ok) {
+    audio.play('cash');
+    refreshHud();
+    renderFurniture(result.message);
+    if (selectedStationId) {
+      const station = state.stations.find((entry) => entry.id === selectedStationId);
+      if (station && !dom.stationPanel.hidden) renderStationPanel(station);
+    }
+  } else {
+    renderFurniture(result.message);
+  }
+}
+
+function installPC(stationId) {
+  const result = installBoothPC(stationId);
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (result.ok) {
+    audio.play('post');
+    refreshHud();
+    renderFurniture(result.message);
+    renderJobs();
+  } else {
+    renderFurniture(result.message);
+  }
+}
+
+/* ---------------- workbench ---------------- */
+function openWorkbench(job) {
+  if (mode === 'workbench' || !job) return;
+  closeModals();
+  if (dom.stationPanel) dom.stationPanel.hidden = true;
+  mode = 'workbench';
+  workbenchJob = job;
+  dom.floorView.hidden = true;
+  dom.workbenchView.hidden = false;
+  dom.btnFloorMode.classList.remove('is-active');
+  dom.btnOpenWorkbench.classList.add('is-active');
+  dom.btnOpenWorkbench.disabled = true;
+  dom.workbenchWrap.replaceChildren();
+  document.querySelectorAll('.tool-btn').forEach((button) => button.classList.remove('is-active'));
+
+  requestAnimationFrame(() => {
+    if (mode !== 'workbench') return;
+    try {
+      workbench = createWorkbench(dom.workbenchWrap, { onComplete: handleJobComplete });
+      workbench.startJob(job);
+    } catch (error) {
+      console.error('Meja rakit gagal dimuat.', error);
+      toast('WebGL tidak tersedia. Coba browser lain.', 'bad');
+      closeWorkbench(true);
+    }
+  });
+}
+
+function handleJobComplete(result) {
+  if (!result) return;
+  if (result.mode === 'repair') {
+    const info = repairStation(result.stationId);
+    if (info) {
+      addCash(info.fee);
+      state.reputation = Math.min(5, state.reputation + 0.035);
+      saveGame();
+      refreshHud();
+      toast(`⚡ ${info.station.name} pulih! +${formatRupiah(info.fee)}`, 'cash');
+      audio.play('cash');
+    }
+  } else if (result.mode === 'build') {
+    const done = completeBuildOrder(result.orderId, result.quality);
+    if (done) {
+      refreshHud();
+      toast(`📦 ${done.order.title} selesai! +${formatRupiah(done.payout)}`, 'cash');
+      audio.play('cash');
+    }
+  }
+  window.clearTimeout(closeJobTimer);
+  closeJobTimer = window.setTimeout(() => {
+    if (mode === 'workbench') closeWorkbench(true);
+  }, 1900);
+}
+
+function closeWorkbench(silent = false) {
+  if (mode !== 'workbench') return;
+  window.clearTimeout(closeJobTimer);
+  closeJobTimer = 0;
+  const wasBuilding = workbenchJob?.mode === 'build' && state.activeOrderId;
+  try {
+    workbench?.dispose();
+  } catch (error) {
+    console.warn('Gagal membuang meja 3D.', error);
+  }
+  workbench = null;
+  workbenchJob = null;
+  if (state.activeOrderId) cancelActiveOrder();
+  if (wasBuilding && !silent) toast('Pesanan rakitan dibatalkan.', 'bad');
+
+  mode = 'floor';
+  dom.workbenchView.hidden = true;
+  dom.floorView.hidden = false;
+  dom.workbenchWrap.replaceChildren();
+  dom.btnOpenWorkbench.classList.remove('is-active');
+  dom.btnOpenWorkbench.disabled = false;
+  dom.btnFloorMode.classList.add('is-active');
+  lastFrame = performance.now();
+  refreshHud();
+  saveGame();
+}
+
+/* ---------------- floor actions ---------------- */
+function callCustomer() {
+  const active = state.stations.filter(stationIsActive);
+  if (!state.router.owned) {
+    toast('📶 Beli Router Wi-Fi dulu di Toko Furnitur agar pelanggan online datang.', 'bad');
+    return;
+  }
+  if (!active.length) {
+    toast('🪑 Belum ada bilik aktif. Beli meja & kursi, lalu pasang PC pertama.', 'bad');
+    return;
+  }
+  const before = active.filter((station) => station.customer).length;
+  if (warnet) {
+    warnet.spawnTimer = 0;
+    warnet.updateSpawn(0);
+  }
+  const after = active.filter((station) => station.customer).length;
+  if (after > before) {
+    audio.play('bell');
+    toast('📣 Pelanggan baru masuk. Sambut dengan hangat!', 'good');
+  } else {
+    toast('Semua bilik aktif penuh atau rusak. Servis dulu, ya.', 'bad');
+  }
+  refreshHud();
+}
+
+function cleanLight() {
+  let cleaned = 0;
+  state.stations.forEach((station) => {
+    if (!stationIsActive(station)) return;
+    const before = station.faults.length;
+    station.faults = station.faults.filter((fault) => fault.type !== 'dust');
+    if (station.faults.length < before) {
+      cleaned += 1;
+      station.condition = Math.min(100, station.condition + 4);
+    }
+  });
+  if (!cleaned) {
+    toast('Tidak ada debu yang perlu dibersihkan.', '');
+    return;
+  }
+  audio.play('air');
+  toast(`🧹 ${cleaned} PC bebas debu. Bersih-bersih ringan selesai!`, 'good');
+  saveGame();
+  refreshHud();
+  if (selectedStationId) {
+    const station = state.stations.find((entry) => entry.id === selectedStationId);
+    if (station && !dom.stationPanel.hidden) renderStationPanel(station);
+  }
+  if (!dom.jobsModal.hidden) renderJobs();
+}
+
+/* ---------------- title / loading ---------------- */
+function setLoading(percent, status) {
+  const value = Math.max(0, Math.min(100, Math.round(percent)));
+  if (dom.loadingBar) dom.loadingBar.style.width = `${value}%`;
+  if (dom.loadingPercent) dom.loadingPercent.textContent = `${value}%`;
+  if (dom.loadingStatus && status) dom.loadingStatus.textContent = status;
+}
+
+function finishLoading() {
+  if (loadingDone) return;
+  loadingDone = true;
+  setLoading(100, 'Ruko siap dibuka.');
+  if (dom.btnNewGame) dom.btnNewGame.disabled = false;
+  if (dom.btnContinue) dom.btnContinue.disabled = !hasSavedGame();
+  dom.titleScreen?.classList.add('is-ready');
+}
+
+function startLoading() {
+  const began = performance.now();
+  const statuses = [
+    [0, 'Menyiapkan ruko kosong…'],
+    [24, 'Menata meja kasir & meja rakit…'],
+    [48, 'Memanaskan lampu cozy…'],
+    [72, 'Memeriksa save & harga furniture…'],
+    [92, 'Menyiapkan audio…'],
+  ];
+  const tick = (now) => {
+    const t = Math.min(1, (now - began) / 1500);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const percent = Math.round(eased * 100);
+    let status = statuses[0][1];
+    statuses.forEach(([threshold, text]) => { if (percent >= threshold) status = text; });
+    setLoading(percent, status);
+    if (t < 1) requestAnimationFrame(tick);
+    else finishLoading();
+  };
+  setLoading(0, statuses[0][1]);
+  requestAnimationFrame(tick);
+}
+
+function resetRuntime(message) {
+  if (mode === 'workbench') closeWorkbench(true);
+  selectedStationId = null;
+  dayClock = 0;
+  closeModals();
+  if (dom.stationPanel) dom.stationPanel.hidden = true;
+  const feed = $('event-feed');
+  if (feed) feed.replaceChildren();
+  if (warnet) {
+    warnet.spawnTimer = 2.5;
+    warnet.chaosTimer = 22;
+    warnet.routerTimer = 55;
+    warnet.routerReboot = 0;
+    warnet.particles = [];
+    warnet.floaters = [];
+    warnet.lastStatus = '';
+    warnet.setStatus(message || 'Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.');
+  }
+  refreshHud();
+  renderJobs();
+  renderShop();
+  renderFurniture();
+  refreshSound();
+}
+
+function hideTitle() {
+  if (!dom.titleScreen) return;
+  dom.titleScreen.classList.add('is-leaving');
+  window.setTimeout(() => {
+    if (dom.titleScreen) dom.titleScreen.hidden = true;
+  }, 420);
+}
+
+function enterGame(reset) {
+  if (!loadingDone) return;
+  audio.init();
+  if (reset) {
+    resetGame();
+    ensureBuildOrders();
+    resetRuntime('Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.');
+    toast('🏚️ Ruko kosong siap. Mulai dari Rp 3.500.000!', 'cash');
+  } else {
+    resetRuntime('');
+    toast(`💾 Save dimuat. Hari ${state.day}, ${formatRupiah(state.cash)}.`, 'cash');
+  }
+  started = true;
+  lastFrame = performance.now();
+  hideTitle();
+  audio.play('bell');
+}
+
+/* ---------------- events ---------------- */
+dom.btnFloorMode?.addEventListener('click', () => {
+  if (mode === 'workbench') {
+    closeWorkbench();
+    return;
+  }
+  dom.stationPanel.hidden = true;
+  closeModals();
+});
+
+dom.btnOpenWorkbench?.addEventListener('click', openJobs);
+dom.btnShop?.addEventListener('click', openShop);
+dom.btnFurniture?.addEventListener('click', openFurniture);
+dom.btnHelp?.addEventListener('click', openHelp);
+dom.btnSound?.addEventListener('click', () => {
+  audio.init();
+  const enabled = audio.toggle();
+  refreshSound();
+  toast(enabled ? 'Suara aktif.' : 'Suara dimatikan.', '');
+});
+dom.btnCallCustomer?.addEventListener('click', callCustomer);
+dom.btnCleanAll?.addEventListener('click', cleanLight);
+dom.btnNewGame?.addEventListener('click', () => enterGame(true));
+dom.btnContinue?.addEventListener('click', () => enterGame(false));
+
+$('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden = true; });
+$('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });
+$('btn-shop-close')?.addEventListener('click', () => { dom.shopModal.hidden = true; });
+$('btn-furniture-close')?.addEventListener('click', () => { dom.furnitureModal.hidden = true; });
+$('btn-help-close')?.addEventListener('click', () => { dom.helpModal.hidden = true; });
+
+dom.jobsModal?.addEventListener('click', (event) => {
+  if (event.target === dom.jobsModal) {
+    dom.jobsModal.hidden = true;
+    return;
+  }
+  const repair = event.target.closest('[data-repair-id]');
+  if (repair) {
+    dom.jobsModal.hidden = true;
+    startRepair(repair.dataset.repairId);
+    return;
+  }
+  const build = event.target.closest('[data-build-id]');
+  if (build) {
+    dom.jobsModal.hidden = true;
+    startBuild(build.dataset.buildId);
+  }
+});
+
+dom.shopModal?.addEventListener('click', (event) => {
+  if (event.target === dom.shopModal) {
+    dom.shopModal.hidden = true;
+    return;
+  }
+  const buy = event.target.closest('[data-buy]');
+  if (buy && !buy.disabled) buyItem(buy.dataset.buy);
+});
+
+dom.furnitureModal?.addEventListener('click', (event) => {
+  if (event.target === dom.furnitureModal) {
+    dom.furnitureModal.hidden = true;
+    return;
+  }
+  const buy = event.target.closest('[data-buy-furniture]');
+  if (buy && !buy.disabled) {
+    buyFurniture(buy.dataset.buyFurniture);
+    return;
+  }
+  const install = event.target.closest('[data-install-pc]');
+  if (install && !install.disabled) installPC(install.dataset.installPc);
+});
+
+dom.helpModal?.addEventListener('click', (event) => {
+  if (event.target === dom.helpModal) dom.helpModal.hidden = true;
+});
+
+$('btn-reset')?.addEventListener('click', () => {
+  const confirmed = window.confirm('Mulai ulang dari ruko kosong? Semua uang, furniture, dan progres akan hilang.');
+  if (!confirmed) return;
+  resetGame();
+  ensureBuildOrders();
+  resetRuntime('Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.');
+  toast('Ruko baru siap dibuka. Selamat datang kembali!', 'good');
+  audio.play('bell');
+});
+
+document.querySelectorAll('.tool-btn').forEach((button) => {
+  button.addEventListener('click', () => {
+    if (!workbench) return;
+    document.querySelectorAll('.tool-btn').forEach((entry) => entry.classList.remove('is-active'));
+    button.classList.add('is-active');
+    workbench.setTool(button.dataset.tool);
+  });
+});
+
+dom.btnPost?.addEventListener('click', () => workbench?.runPost());
+dom.btnBenchmark?.addEventListener('click', () => workbench?.runBenchmark());
+dom.btnExit?.addEventListener('click', () => closeWorkbench());
+
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !started) return;
+  if (!dom.jobsModal.hidden) { dom.jobsModal.hidden = true; return; }
+  if (!dom.shopModal.hidden) { dom.shopModal.hidden = true; return; }
+  if (!dom.furnitureModal.hidden) { dom.furnitureModal.hidden = true; return; }
+  if (!dom.helpModal.hidden) { dom.helpModal.hidden = true; return; }
+  if (!dom.stationPanel.hidden) dom.stationPanel.hidden = true;
+});
+
+/* ---------------- boot ---------------- */
+ensureBuildOrders();
+refreshHud();
+refreshSound();
+if (dom.warnetCanvas) {
+  warnet = createWarnet(dom.warnetCanvas, {
+    onToast: toast,
+    onStation: (station) => { if (mode === 'floor') renderStationPanel(station); },
+    onOpenShop: openShop,
+    onOpenWorkbench: openJobs,
+  });
+}
+renderJobs();
+renderShop();
+renderFurniture();
+startLoading();
+
+function frame(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+  if (started && mode === 'floor' && warnet) {
+    warnet.update(dt);
+    warnet.render(now);
+    dayClock += dt;
+    if (dayClock >= 150) {
+      dayClock = 0;
+      nextDay();
+      toast(`☀️ Hari ${state.day} dimulai. Bonus operasional masuk!`, 'cash');
+      refreshHud();
+      saveGame();
+    }
+  }
+  if (started) {
+    hudClock += dt;
+    if (hudClock >= 0.3) {
+      hudClock = 0;
+      refreshHud();
+    }
+    saveClock += dt;
+    if (saveClock >= 6) {
+      saveClock = 0;
+      saveGame();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);

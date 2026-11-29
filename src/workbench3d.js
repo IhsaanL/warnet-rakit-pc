@@ -1,0 +1,1975 @@
+/* On-demand, sunlit 3D PC build & repair bench. Disposes all WebGL resources on exit. */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { audio } from './audio.js';
+
+const PALETTE = {
+  shell: 0xcfe6dc,
+  shellDark: 0x9fbfb5,
+  cream: 0xfff0d5,
+  creamDark: 0xe7cfab,
+  wood: 0xd39b6b,
+  woodDark: 0x9e6843,
+  pcb: 0x477f76,
+  pcbLight: 0x6da49a,
+  gold: 0xe6b96e,
+  mint: 0x7edbc8,
+  pink: 0xf4a8bc,
+  orange: 0xf5b56d,
+  rubber: 0x596b65,
+  metal: 0xb8cac6,
+  white: 0xfffbf1,
+  red: 0xe17a66,
+};
+
+const CASE_ORIGIN = { x: 0.24, y: 0.9, z: -0.03 };
+const MOBO = {
+  x: CASE_ORIGIN.x,
+  y: CASE_ORIGIN.y + 0.45,
+  z: CASE_ORIGIN.z - 0.31,
+};
+const INSTALL = {
+  cpu: new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.465, CASE_ORIGIN.z - 0.27),
+  ram: new THREE.Vector3(CASE_ORIGIN.x + 0.17, 1.38, CASE_ORIGIN.z - 0.24),
+  cooler: new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.468, CASE_ORIGIN.z - 0.2),
+  gpu: new THREE.Vector3(CASE_ORIGIN.x - 0.01, 1.22, CASE_ORIGIN.z - 0.18),
+  psu: new THREE.Vector3(CASE_ORIGIN.x, 1.015, CASE_ORIGIN.z - 0.05),
+  cable: new THREE.Vector3(CASE_ORIGIN.x - 0.21, 1.31, CASE_ORIGIN.z - 0.35),
+};
+const TRAY = {
+  cpu: new THREE.Vector3(-1.12, 0.94, 0.56),
+  ram: new THREE.Vector3(-0.92, 1.02, 0.66),
+  cooler: new THREE.Vector3(-1.34, 1.05, 0.93),
+  gpu: new THREE.Vector3(-0.58, 0.955, 0.86),
+  psu: new THREE.Vector3(-1.24, 0.985, 1.17),
+};
+const TOOL_NAMES = { air: 'Compressed Air', paste: 'Thermal Paste', screw: 'Obeng', cable: 'Kabel', power: 'Tes Daya' };
+const PART_LABELS = {
+  cpu: 'CPU',
+  cooler: 'CPU Cooler',
+  ram: 'RAM',
+  gpu: 'GPU / VGA',
+  psu: 'Power Supply (PSU)',
+  cable: 'Kabel',
+  dust: 'Debu Kipas',
+};
+
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const clampNum = (v, a, b) => Math.max(a, Math.min(b, v));
+const formatRp = (value) => `Rp ${Math.round(value).toLocaleString('id-ID')}`;
+
+export class Workbench3D {
+  constructor(container, callbacks = {}) {
+    if (!container) throw new Error('Workbench container missing.');
+    this.container = container;
+    this.callbacks = callbacks;
+    this.mode = 'idle';
+    this.job = null;
+    this.steps = [];
+    this.stepIndex = 0;
+    this.currentTool = null;
+    this.disposed = false;
+    this.completed = false;
+    this.postPassed = false;
+    this.busy = false;
+    this.postClock = 0;
+    this.stress = null;
+    this.tweens = [];
+    this.fanRotors = [];
+    this.pickables = [];
+    this.interactableParts = [];
+    this.hoveredPart = null;
+    this.hoveredMaterials = [];
+    this.cameraTween = null;
+    this.dragLocked = false;
+    this.pickTimer = null;
+    this.benchPercent = 0;
+    this.keys = {};
+    this.mistakes = 0;
+    this.toastTimer = null;
+    this.dom = {
+      title: document.getElementById('wb-title'),
+      job: document.getElementById('wb-job'),
+      tasks: document.getElementById('wb-task-list'),
+      progressBar: document.getElementById('wb-progress-bar'),
+      progressText: document.getElementById('wb-progress-text'),
+      hint: document.getElementById('wb-hint'),
+      post: document.getElementById('wb-post'),
+      benchmark: document.getElementById('wb-benchmark'),
+      benchWrap: document.getElementById('wb-bench-wrap'),
+      benchBar: document.getElementById('wb-bench-bar'),
+      benchScore: document.getElementById('wb-bench-score'),
+      benchLabel: document.getElementById('wb-bench-label'),
+      result: document.getElementById('wb-result'),
+      toast: document.getElementById('wb-toast'),
+      tooltip: document.getElementById('wb-part-tooltip'),
+    };
+    this.clock = new THREE.Clock();
+    this.pointer = {
+      down: false, dragged: false, hitPart: false, startX: 0, startY: 0, x: 0, y: 0,
+    };
+    this.initRenderer();
+    this.initScene();
+    this.initCameraControls();
+    this.buildEnvironment();
+    this.buildCase();
+    this.buildParts();
+    this.buildMonitor();
+    this.refreshInteractables();
+    this.setupControls();
+    this.resize();
+    this.setScreen('idle');
+    this.startLoop();
+  }
+
+  /* ---------------- three.js boot ---------------- */
+  initRenderer() {
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.setAttribute('aria-label', 'Meja kerja 3D. Drag untuk memutar kamera, scroll untuk zoom.');
+    this.container.appendChild(this.renderer.domElement);
+    this.canvas = this.renderer.domElement;
+  }
+
+  initScene() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xf5e9d4);
+    this.scene.fog = new THREE.Fog(0xf5e9d4, 7.5, 14);
+
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 40);
+    this.camera.position.set(1.15, 1.95, 2.75);
+
+    const hemi = new THREE.HemisphereLight(0xe4fbff, 0xffd4a6, 1.55);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffe2ba, 2.5);
+    sun.position.set(3.2, 5.4, 4.2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1536, 1536);
+    sun.shadow.camera.left = -3.2;
+    sun.shadow.camera.right = 3.2;
+    sun.shadow.camera.top = 3.4;
+    sun.shadow.camera.bottom = -1.5;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 12;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.015;
+    this.scene.add(sun);
+
+    const windowGlow = new THREE.PointLight(0xffe1ad, 7, 5.5, 2);
+    windowGlow.position.set(-0.6, 2.6, -1.4);
+    this.scene.add(windowGlow);
+
+    const rim = new THREE.DirectionalLight(0xb7f5ea, 0.7);
+    rim.position.set(-4, 2.5, -3);
+    this.scene.add(rim);
+
+    this.root = new THREE.Group();
+    this.scene.add(this.root);
+  }
+
+  initCameraControls() {
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.panSpeed = 0.8;
+    this.controls.rotateSpeed = 0.8;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.minDistance = 2.2;
+    this.controls.maxDistance = 12;
+    this.controls.minPolarAngle = 0.12;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.target.set(0.22, 1.28, -0.12);
+    this.controls.update();
+  }
+
+  setCameraPreset(name) {
+    const presets = {
+      front: { pos: [0.28, 1.78, 2.72], target: [0.24, 1.32, -0.14] },
+      back: { pos: [2.6, 1.5, -0.05], target: [0.16, 1.02, -0.12] },
+      top: { pos: [0.24, 4.15, 0.82], target: [0.24, 1.18, 0] },
+      reset: { pos: [1.15, 1.95, 2.75], target: [0.22, 1.28, -0.12] },
+    };
+    const preset = presets[name] || presets.reset;
+    this.flyCamera(
+      new THREE.Vector3(...preset.pos),
+      new THREE.Vector3(...preset.target),
+      0.72,
+    );
+  }
+
+  flyCamera(position, target, duration = 0.7) {
+    if (!this.controls) return;
+    this.cameraTween = {
+      elapsed: 0,
+      duration: Math.max(0.05, duration),
+      fromPosition: this.camera.position.clone(),
+      toPosition: position.clone(),
+      fromTarget: this.controls.target.clone(),
+      toTarget: target.clone(),
+    };
+    this.controls.enabled = false;
+  }
+
+  focusPart(part) {
+    if (!part || !this.controls) return;
+    const box = new THREE.Box3().setFromObject(part);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3()).length();
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() < 0.0001) direction.set(0.4, 0.35, 1);
+    direction.normalize();
+    const distance = clampNum(2.4 + size * 1.5, 2.4, 4.6);
+    const toPosition = center.clone().addScaledVector(direction, distance);
+    this.flyCamera(toPosition, center, 0.58);
+    audio.play('click');
+  }
+
+  updateCameraTween(dt) {
+    if (!this.cameraTween || !this.controls) return;
+    const tween = this.cameraTween;
+    tween.elapsed += dt;
+    const t = clampNum(tween.elapsed / tween.duration, 0, 1);
+    const eased = easeOut(t);
+    this.camera.position.lerpVectors(tween.fromPosition, tween.toPosition, eased);
+    this.controls.target.lerpVectors(tween.fromTarget, tween.toTarget, eased);
+    if (t >= 1) {
+      this.cameraTween = null;
+      this.controls.enabled = !this.dragLocked;
+    }
+  }
+
+  /* ---------------- small builders ---------------- */
+  mat(color, options = {}) {
+    return new THREE.MeshStandardMaterial({
+      color,
+      roughness: options.roughness ?? 0.62,
+      metalness: options.metalness ?? 0.08,
+      transparent: options.transparent ?? false,
+      opacity: options.opacity ?? 1,
+      emissive: options.emissive ?? 0x000000,
+      emissiveIntensity: options.emissiveIntensity ?? 1,
+      side: options.side ?? THREE.FrontSide,
+      depthWrite: options.depthWrite ?? true,
+    });
+  }
+
+  rounded(parent, w, h, d, x, y, z, material, radius = 0.02, segments = 2) {
+    const geo = new RoundedBoxGeometry(w, h, d, segments, Math.min(radius, w / 2.05, h / 2.05, d / 2.05));
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  cylinder(parent, radiusTop, radiusBottom, height, x, y, z, material, segments = 20) {
+    const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments);
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  tagGroup(group, key) {
+    group.userData.workbenchKey = key;
+    return group;
+  }
+
+  makeFan(size = 0.12, color = PALETTE.cream) {
+    const group = new THREE.Group();
+    const frame = new THREE.Group();
+    group.add(frame);
+    const housing = this.rounded(frame, size, size, 0.022, 0, 0, 0, this.mat(color, { roughness: 0.55 }), 0.024, 3);
+    housing.castShadow = true;
+    const ringGeo = new THREE.TorusGeometry(size * 0.39, size * 0.032, 8, 28);
+    const ring = new THREE.Mesh(ringGeo, this.mat(PALETTE.shellDark, { roughness: 0.4 }));
+    ring.position.z = 0.013;
+    frame.add(ring);
+
+    const rotor = new THREE.Group();
+    rotor.position.z = 0.02;
+    const bladeMat = this.mat(PALETTE.shellDark, { roughness: 0.45 });
+    for (let i = 0; i < 6; i += 1) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(size * 0.33, size * 0.07, 0.006), bladeMat);
+      blade.position.x = Math.cos((i / 6) * Math.PI * 2) * size * 0.2;
+      blade.position.y = Math.sin((i / 6) * Math.PI * 2) * size * 0.2;
+      blade.rotation.z = (i / 6) * Math.PI * 2;
+      rotor.add(blade);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.11, size * 0.11, 0.015, 16), this.mat(PALETTE.cream, { metalness: 0.3 }));
+    hub.rotation.x = Math.PI / 2;
+    hub.position.z = 0.007;
+    rotor.add(hub);
+    frame.add(rotor);
+    group.userData.rotor = rotor;
+    group.userData.speed = 0;
+    this.fanRotors.push(group);
+    return group;
+  }
+
+  addPickable(object, key) {
+    object.userData.workbenchKey = key;
+    object.userData.partRoot = object;
+    this.pickables.push(object);
+    return object;
+  }
+
+  refreshInteractables() {
+    this.interactableParts = [];
+    this.pickables.forEach((group) => {
+      group.traverse((child) => {
+        child.userData.partRoot = group;
+        if (child.isPoints) {
+          this.interactableParts.push(child);
+          return;
+        }
+        if (!child.isMesh) return;
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        const helperOnly = materials.length > 0 && materials.every((material) => (
+          material && material.transparent && (material.opacity ?? 1) <= 0.01
+        ));
+        if (!helperOnly) this.interactableParts.push(child);
+      });
+    });
+  }
+
+  resolvePartRoot(object) {
+    let node = object;
+    while (node && !node.userData?.partRoot) node = node.parent;
+    return node?.userData.partRoot || null;
+  }
+
+  setHover(part, clientX = 0, clientY = 0) {
+    const tooltip = this.dom.tooltip;
+    if (part === this.hoveredPart) {
+      if (tooltip && part) {
+        tooltip.style.left = `${clientX}px`;
+        tooltip.style.top = `${clientY}px`;
+      }
+      return;
+    }
+    this.clearHover();
+    if (!part) {
+      if (this.canvas) this.canvas.style.cursor = 'grab';
+      return;
+    }
+    this.hoveredPart = part;
+    const seen = new Set();
+    part.traverse((child) => {
+      if (!child.isMesh) return;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      materials.forEach((material) => {
+        if (!material?.emissive || seen.has(material)) return;
+        seen.add(material);
+        this.hoveredMaterials.push({
+          material,
+          emissive: material.emissive.getHex(),
+          intensity: material.emissiveIntensity ?? 1,
+        });
+        material.emissive.setHex(0xffb45e);
+        material.emissiveIntensity = 0.55;
+      });
+    });
+    if (this.canvas) this.canvas.style.cursor = 'pointer';
+    if (tooltip) {
+      tooltip.textContent = PART_LABELS[part.userData.workbenchKey] || 'Komponen';
+      tooltip.hidden = false;
+      tooltip.style.left = `${clientX}px`;
+      tooltip.style.top = `${clientY}px`;
+    }
+  }
+
+  clearHover() {
+    this.hoveredMaterials.forEach(({ material, emissive, intensity }) => {
+      material.emissive.setHex(emissive);
+      material.emissiveIntensity = intensity;
+    });
+    this.hoveredMaterials = [];
+    this.hoveredPart = null;
+    if (this.canvas) this.canvas.style.cursor = 'grab';
+    if (this.dom.tooltip) this.dom.tooltip.hidden = true;
+  }
+
+  /* ---------------- environment ---------------- */
+  buildEnvironment() {
+    const floorMat = this.mat(0xe8d2b1, { roughness: 0.92 });
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(7, 64), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, 0);
+    floor.receiveShadow = true;
+    this.root.add(floor);
+
+    // sunny wall + window
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(9, 5), this.mat(0xf7e8cd, { roughness: 0.95 }));
+    wall.position.set(0, 2.2, -2.9);
+    wall.receiveShadow = true;
+    this.root.add(wall);
+
+    const wainscot = this.rounded(this.root, 8.9, 0.58, 0.06, 0, 0.3, -2.85, this.mat(PALETTE.wood, { roughness: 0.8 }), 0.02, 2);
+    wainscot.receiveShadow = true;
+
+    const windowTex = this.makeWindowTexture();
+    const windowMat = new THREE.MeshBasicMaterial({ map: windowTex, toneMapped: false });
+    const windowPane = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 1.6), windowMat);
+    windowPane.position.set(-0.15, 2.25, -2.86);
+    this.root.add(windowPane);
+    const frameMat = this.mat(PALETTE.wood, { roughness: 0.75 });
+    this.rounded(this.root, 3.25, 0.09, 0.1, -0.15, 3.08, -2.82, frameMat, 0.03, 2);
+    this.rounded(this.root, 3.25, 0.09, 0.1, -0.15, 1.42, -2.82, frameMat, 0.03, 2);
+    this.rounded(this.root, 0.09, 1.7, 0.1, -1.7, 2.25, -2.82, frameMat, 0.03, 2);
+    this.rounded(this.root, 0.09, 1.7, 0.1, 1.4, 2.25, -2.82, frameMat, 0.03, 2);
+    this.rounded(this.root, 0.055, 1.6, 0.08, -0.15, 2.25, -2.82, frameMat, 0.02, 2);
+
+    // wooden workbench
+    const tableMat = this.mat(PALETTE.wood, { roughness: 0.78 });
+    this.rounded(this.root, 4.3, 0.14, 2.45, 0, 0.835, 0.08, tableMat, 0.045, 3);
+    const edgeMat = this.mat(PALETTE.woodDark, { roughness: 0.8 });
+    this.rounded(this.root, 4.1, 0.1, 0.1, 0, 0.79, 1.25, edgeMat, 0.02, 2);
+    const legMat = this.mat(0xae7950, { roughness: 0.8 });
+    [[-1.85, -0.88], [1.85, -0.88], [-1.85, 1.04], [1.85, 1.04]].forEach(([x, z]) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.14), legMat);
+      leg.position.set(x, 0.39, z);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      this.root.add(leg);
+    });
+
+    // anti-static mat
+    this.rounded(this.root, 2.36, 0.016, 1.34, 0.02, 0.913, 0.06, this.mat(0xc2e4da, { roughness: 0.9 }), 0.04, 2);
+    this.rounded(this.root, 2.1, 0.012, 1.1, 0.02, 0.923, 0.04, this.mat(0xd4eee7, { roughness: 0.9 }), 0.03, 2);
+    // mat dashed accent
+    const dashMat = this.mat(0x8fcfc0, { roughness: 0.8 });
+    for (let i = -5; i <= 5; i += 1) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.003, 0.015), dashMat);
+      dash.position.set(0.02 + i * 0.18, 0.93, 0.58);
+      dash.rotation.y = 0.02;
+      this.root.add(dash);
+    }
+
+    // decorative window plant, mug, tools
+    this.makeTablePlant(new THREE.Vector3(1.42, 0.92, 0.73));
+    this.makeCoffeeMug(new THREE.Vector3(-1.62, 0.95, 0.12));
+    this.makeToolProps();
+  }
+
+  makeWindowTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 540;
+    const ctx = canvas.getContext('2d');
+    const sky = ctx.createLinearGradient(0, 0, 0, 540);
+    sky.addColorStop(0, '#7ddcf2');
+    sky.addColorStop(0.48, '#b7f0ee');
+    sky.addColorStop(1, '#ffe0a7');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 1024, 540);
+    ctx.fillStyle = 'rgba(255, 247, 184, .95)';
+    ctx.beginPath(); ctx.arc(735, 145, 77, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    [[225, 150, 85, 25], [270, 164, 58, 18], [472, 112, 62, 20], [835, 210, 95, 23]].forEach(([x, y, w, h]) => {
+      ctx.beginPath(); ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.fillStyle = '#9ad7af';
+    ctx.beginPath();
+    ctx.moveTo(0, 390);
+    ctx.quadraticCurveTo(185, 260, 370, 360);
+    ctx.quadraticCurveTo(580, 250, 760, 365);
+    ctx.quadraticCurveTo(920, 300, 1024, 365);
+    ctx.lineTo(1024, 540);
+    ctx.lineTo(0, 540);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#75bf9c';
+    ctx.beginPath();
+    ctx.moveTo(0, 450);
+    ctx.quadraticCurveTo(240, 355, 470, 440);
+    ctx.quadraticCurveTo(700, 360, 1024, 440);
+    ctx.lineTo(1024, 540);
+    ctx.lineTo(0, 540);
+    ctx.fill();
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  makeTablePlant(pos) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    const potMat = this.mat(0xf0a67f, { roughness: 0.8 });
+    const pot = this.cylinder(group, 0.12, 0.085, 0.2, 0, 0.1, 0, potMat, 18);
+    pot.castShadow = true;
+    const soil = new THREE.Mesh(new THREE.CircleGeometry(0.105, 18), this.mat(0x7b5a42, { roughness: 1 }));
+    soil.rotation.x = -Math.PI / 2;
+    soil.position.y = 0.202;
+    group.add(soil);
+    const leafMat = this.mat(0x7fc4a0, { roughness: 0.72 });
+    for (let i = 0; i < 7; i += 1) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.09, 9, 7), leafMat);
+      const angle = (i / 7) * Math.PI * 2;
+      leaf.scale.set(0.7, 1.45, 0.45);
+      leaf.position.set(Math.cos(angle) * 0.075, 0.28 + (i % 2) * 0.06, Math.sin(angle) * 0.075);
+      leaf.rotation.z = Math.cos(angle) * 0.55;
+      leaf.castShadow = true;
+      group.add(leaf);
+    }
+    this.root.add(group);
+    this.plant = group;
+  }
+
+  makeCoffeeMug(pos) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    const mugMat = this.mat(0xb9e8df, { roughness: 0.4 });
+    const mug = this.cylinder(group, 0.065, 0.055, 0.11, 0, 0.055, 0, mugMat, 20);
+    mug.castShadow = true;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 8, 18), mugMat);
+    handle.rotation.y = Math.PI / 2;
+    handle.position.set(-0.07, 0.06, 0);
+    group.add(handle);
+    const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.054, 18), this.mat(0x7c4b2e, { roughness: 0.8 }));
+    coffee.rotation.x = -Math.PI / 2;
+    coffee.position.y = 0.112;
+    group.add(coffee);
+    this.root.add(group);
+    this.mug = group;
+  }
+
+  makeToolProps() {
+    const toolGroup = new THREE.Group();
+    this.root.add(toolGroup);
+    // screwdriver
+    const handle = this.cylinder(toolGroup, 0.018, 0.023, 0.16, 1.03, 0.955, 1.17, this.mat(0xf0a676, { roughness: 0.35 }), 12);
+    handle.rotation.z = Math.PI / 2;
+    const shaft = this.cylinder(toolGroup, 0.006, 0.006, 0.16, 1.18, 0.955, 1.17, this.mat(PALETTE.metal, { metalness: 0.7, roughness: 0.25 }), 8);
+    shaft.rotation.z = Math.PI / 2;
+    // thermal paste tube
+    const tube = this.cylinder(toolGroup, 0.025, 0.025, 0.13, 0.65, 0.97, 1.17, this.mat(0x9fd9d0, { roughness: 0.4 }), 14);
+    tube.rotation.z = Math.PI / 2;
+    const cap = this.cylinder(toolGroup, 0.014, 0.014, 0.035, 0.72, 0.97, 1.17, this.mat(0x5f7f78, { roughness: 0.4 }), 10);
+    cap.rotation.z = Math.PI / 2;
+    // compressed air can
+    const can = this.cylinder(toolGroup, 0.048, 0.05, 0.23, 1.46, 1.035, 0.18, this.mat(0xe2f3ee, { roughness: 0.4, metalness: 0.18 }), 18);
+    can.castShadow = true;
+    this.cylinder(toolGroup, 0.012, 0.018, 0.055, 1.46, 1.18, 0.18, this.mat(0xe4846e, { roughness: 0.4 }), 10);
+    const straw = this.cylinder(toolGroup, 0.004, 0.004, 0.12, 1.5, 1.2, 0.18, this.mat(0xf7f0e0, { roughness: 0.4 }), 6);
+    straw.rotation.z = -0.7;
+    // notebook + pencil
+    this.rounded(toolGroup, 0.3, 0.017, 0.22, -0.28, 0.932, 1.11, this.mat(0xfff3d7, { roughness: 0.8 }), 0.012, 2);
+    const pencil = this.cylinder(toolGroup, 0.006, 0.006, 0.19, -0.26, 0.947, 1.08, this.mat(PALETTE.orange, { roughness: 0.5 }), 6);
+    pencil.rotation.z = Math.PI / 2;
+    // small parts tray (used by build mode)
+    this.rounded(toolGroup, 1.46, 0.035, 0.92, -0.98, 0.93, 0.83, this.mat(0xf3d6aa, { roughness: 0.82 }), 0.045, 2);
+    this.rounded(toolGroup, 1.34, 0.018, 0.8, -0.98, 0.95, 0.83, this.mat(0xffefd2, { roughness: 0.9 }), 0.025, 2);
+    this.trayGroup = toolGroup;
+  }
+
+  /* ---------------- case ---------------- */
+  buildCase() {
+    const g = new THREE.Group();
+    g.position.set(CASE_ORIGIN.x, CASE_ORIGIN.y, CASE_ORIGIN.z);
+    this.root.add(g);
+    this.caseGroup = g;
+    const shell = this.mat(PALETTE.shell, { roughness: 0.5, metalness: 0.15 });
+    const inner = this.mat(0xf8ecd8, { roughness: 0.7 });
+    const accent = this.mat(PALETTE.cream, { roughness: 0.55 });
+    const wood = this.mat(PALETTE.wood, { roughness: 0.7 });
+
+    // feet
+    [[-0.25, -0.3], [0.25, -0.3], [-0.25, 0.3], [0.25, 0.3]].forEach(([x, z]) => {
+      this.cylinder(g, 0.035, 0.045, 0.025, x, -0.035, z, wood, 10);
+    });
+    // base + back + left + top rails
+    this.rounded(g, 0.66, 0.045, 0.8, 0, 0.02, 0, shell, 0.025, 2);
+    this.rounded(g, 0.66, 0.76, 0.035, 0, 0.4, -0.39, shell, 0.02, 2);
+    this.rounded(g, 0.035, 0.76, 0.8, -0.32, 0.4, 0, shell, 0.02, 2);
+    this.rounded(g, 0.66, 0.035, 0.38, 0, 0.77, -0.2, shell, 0.02, 2);
+    this.rounded(g, 0.66, 0.035, 0.06, 0, 0.77, 0.36, shell, 0.02, 2);
+    // front pillars and rails
+    this.rounded(g, 0.045, 0.78, 0.045, -0.31, 0.4, 0.36, accent, 0.015, 2);
+    this.rounded(g, 0.045, 0.78, 0.045, 0.31, 0.4, 0.36, accent, 0.015, 2);
+    this.rounded(g, 0.62, 0.055, 0.06, 0, 0.045, 0.36, wood, 0.02, 2);
+    this.rounded(g, 0.66, 0.035, 0.06, 0, 0.67, 0.36, shell, 0.015, 2);
+
+    // interior back panel light liner
+    this.rounded(g, 0.56, 0.62, 0.012, 0, 0.41, -0.365, inner, 0.015, 2);
+    // left side subtle emboss/vent
+    for (let i = 0; i < 5; i += 1) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.02, 0.26), this.mat(0xb3d2c8, { roughness: 0.75 }));
+      slot.position.set(-0.342, 0.23 + i * 0.055, 0.0);
+      g.add(slot);
+    }
+    // top vents
+    for (let i = 0; i < 7; i += 1) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.008, 0.022), this.mat(0xaacabf, { roughness: 0.7 }));
+      vent.position.set(0, 0.79, -0.33 + i * 0.045);
+      g.add(vent);
+    }
+    // power button + tiny LEDs
+    this.cylinder(g, 0.025, 0.025, 0.015, 0.24, 0.785, 0.31, this.mat(PALETTE.orange, { roughness: 0.4 }), 16).rotation.x = Math.PI / 2;
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0x9ce8cb, toneMapped: false });
+    this.caseLed = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), ledMat);
+    this.caseLed.position.set(0.16, 0.704, 0.365);
+    g.add(this.caseLed);
+    // decorative wood trim
+    this.rounded(g, 0.55, 0.04, 0.05, 0, 0.74, 0.365, wood, 0.015, 2);
+    // RGB underglow strip
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffb0d3, toneMapped: false, transparent: true, opacity: 0.85 });
+    this.caseStrip = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.008, 0.012), glowMat);
+    this.caseStrip.position.set(0, 0.035, 0.395);
+    g.add(this.caseStrip);
+    const underLight = new THREE.PointLight(0xff9fc6, 2.2, 1.0, 2);
+    underLight.position.set(0, -0.03, 0.32);
+    g.add(underLight);
+    this.caseUnderLight = underLight;
+
+    // rubber cable grommets
+    const rubber = this.mat(PALETTE.rubber, { roughness: 0.85 });
+    [[-0.2, 0.51], [-0.2, 0.38], [0.21, 0.32]].forEach(([x, y]) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.009, 7, 18), rubber);
+      ring.position.set(x, y, -0.368);
+      g.add(ring);
+    });
+    const cableTarget = this.addPickable(new THREE.Group(), 'cable');
+    cableTarget.position.copy(INSTALL.cable);
+    const targetGrommet = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 8, 20), this.mat(0x587d74, { roughness: 0.6 }));
+    cableTarget.add(targetGrommet);
+    const invisible = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    cableTarget.add(invisible);
+    this.root.add(cableTarget);
+    this.cableTargetGroup = cableTarget;
+
+    // rear exhaust fan
+    const rearFan = this.makeFan(0.17, PALETTE.cream);
+    rearFan.position.set(0.0, 0.58, -0.373);
+    rearFan.rotation.y = Math.PI;
+    g.add(rearFan);
+    this.rearFan = rearFan;
+
+    this.buildMotherboard(g);
+  }
+
+  buildMotherboard(caseGroup) {
+    const mobo = new THREE.Group();
+    mobo.position.set(MOBO.x - CASE_ORIGIN.x, MOBO.y - CASE_ORIGIN.y, MOBO.z - CASE_ORIGIN.z);
+    caseGroup.add(mobo);
+    this.moboGroup = mobo;
+    const boardMat = this.mat(PALETTE.pcb, { roughness: 0.6, metalness: 0.1 });
+    this.rounded(mobo, 0.54, 0.56, 0.022, 0, 0, 0, boardMat, 0.015, 2);
+    // gold traces
+    const traceMat = new THREE.MeshBasicMaterial({ color: 0xd9b36d, toneMapped: false });
+    for (let i = 0; i < 7; i += 1) {
+      const trace = new THREE.Mesh(new THREE.BoxGeometry(0.012 + (i % 3) * 0.05, 0.003, 0.002), traceMat);
+      trace.position.set(-0.2 + i * 0.05, -0.17 + (i % 2) * 0.025, 0.013);
+      mobo.add(trace);
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const trace = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.09, 0.002), traceMat);
+      trace.position.set(0.18 + i * 0.012, -0.06, 0.013);
+      mobo.add(trace);
+    }
+    // CPU socket hardware
+    const socketMat = this.mat(0x445b58, { roughness: 0.4, metalness: 0.25 });
+    this.rounded(mobo, 0.14, 0.14, 0.025, 0.02, 0.115, 0.025, socketMat, 0.008, 2);
+    this.rounded(mobo, 0.12, 0.12, 0.014, 0.02, 0.115, 0.045, this.mat(0x7a8d87, { roughness: 0.32, metalness: 0.3 }), 0.005, 2);
+    // retention latch
+    const pivot = new THREE.Group();
+    pivot.position.set(-0.06, 0.115, 0.05);
+    const latchMat = this.mat(PALETTE.metal, { metalness: 0.65, roughness: 0.25 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.012), latchMat);
+    bar.position.x = 0.09;
+    pivot.add(bar);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 8), latchMat);
+    handle.position.set(0, -0.02, 0);
+    pivot.add(handle);
+    mobo.add(pivot);
+    this.cpuLatch = pivot;
+    // VRM heatsinks
+    this.rounded(mobo, 0.16, 0.035, 0.025, -0.17, 0.2, 0.025, this.mat(0xc6d5d0, { roughness: 0.35, metalness: 0.4 }), 0.008, 2);
+    this.rounded(mobo, 0.035, 0.12, 0.026, 0.18, 0.18, 0.025, this.mat(0xc6d5d0, { roughness: 0.35, metalness: 0.4 }), 0.008, 2);
+    // RAM slots
+    const slotMat = this.mat(0x334c48, { roughness: 0.5 });
+    for (let i = 0; i < 2; i += 1) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.25, 0.018), slotMat);
+      slot.position.set(0.16 + i * 0.045, 0.02, 0.055);
+      mobo.add(slot);
+      const clipTop = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.018, 0.018), this.mat(0xe9d5b4, { roughness: 0.5 }));
+      clipTop.position.set(0.16 + i * 0.045, 0.15, 0.055);
+      mobo.add(clipTop);
+      const clipBottom = clipTop.clone();
+      clipBottom.position.y = -0.11;
+      mobo.add(clipBottom);
+    }
+    // PCIe slots
+    for (let i = 0; i < 2; i += 1) {
+      const pcie = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.018, 0.02), slotMat);
+      pcie.position.set(-0.01, -0.08 - i * 0.07, 0.06);
+      mobo.add(pcie);
+    }
+    // chipset heat sink
+    this.rounded(mobo, 0.15, 0.12, 0.025, -0.16, -0.16, 0.03, this.mat(0xf0c78f, { roughness: 0.5, metalness: 0.15 }), 0.012, 2);
+    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.008, 0.004), new THREE.MeshBasicMaterial({ color: 0xfff1ce }));
+    emblem.position.set(-0.16, -0.16, 0.045);
+    mobo.add(emblem);
+    // capacitors along top
+    for (let i = 0; i < 5; i += 1) {
+      const cap = this.cylinder(mobo, 0.014, 0.014, 0.03, -0.23 + i * 0.055, -0.05, 0.025, this.mat(0x587c74, { roughness: 0.45, metalness: 0.25 }), 8);
+      cap.rotation.x = Math.PI / 2;
+    }
+    // IO shield
+    this.rounded(mobo, 0.035, 0.16, 0.04, -0.26, 0.07, 0.03, this.mat(PALETTE.metal, { roughness: 0.4, metalness: 0.5 }), 0.006, 2);
+    // M.2 sticker
+    this.rounded(mobo, 0.13, 0.04, 0.012, -0.11, -0.27, 0.02, this.mat(PALETTE.cream, { roughness: 0.6 }), 0.004, 2);
+    // standoffs
+    for (let i = 0; i < 4; i += 1) {
+      this.cylinder(caseGroup, 0.012, 0.012, 0.018, (i % 2 ? 0.2 : -0.2), 0.36 + (i > 1 ? 0.26 : 0), -0.34, this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.4 }), 8).rotation.x = Math.PI / 2;
+    }
+    // paste patch on installed CPU socket (for repair)
+    const pasteGeo = new THREE.CircleGeometry(0.032, 18);
+    this.pastePatch = new THREE.Mesh(pasteGeo, this.mat(0xd9cfb9, { roughness: 0.92 }));
+    this.pastePatch.position.set(0.02, 0.115, 0.058);
+    this.pastePatch.visible = false;
+    mobo.add(this.pastePatch);
+    this.pastePatchLocal = new THREE.Vector3(0.02, 0.115, 0.058);
+  }
+
+  /* ---------------- hardware ---------------- */
+  buildParts() {
+    this.parts = {};
+    this.parts.cpu = this.buildCpu();
+    this.parts.cooler = this.buildCooler();
+    this.parts.ram = this.buildRam();
+    this.parts.gpu = this.buildGpu();
+    this.parts.psu = this.buildPsu();
+    this.parts.cables = this.buildCables();
+    this.parts.looseCable = this.buildLooseCable();
+    this.parts.dust = this.buildDust();
+  }
+
+  buildCpu() {
+    const group = new THREE.Group();
+    const substrate = this.rounded(group, 0.082, 0.082, 0.016, 0, 0, 0, this.mat(0x4b7f70, { roughness: 0.5 }), 0.006, 2);
+    substrate.castShadow = true;
+    this.rounded(group, 0.062, 0.056, 0.018, 0, 0, 0.015, this.mat(0xd9c6a0, { metalness: 0.55, roughness: 0.24 }), 0.004, 2);
+    this.rounded(group, 0.046, 0.038, 0.003, 0, 0, 0.026, this.mat(0xf0dfb4, { metalness: 0.55, roughness: 0.24 }), 0.002, 2);
+    for (let i = 0; i < 4; i += 1) {
+      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.003, 0.002), new THREE.MeshBasicMaterial({ color: 0xe0ab59 }));
+      mark.position.set(-0.02 + (i % 2) * 0.04, -0.018 + Math.floor(i / 2) * 0.036, 0.029);
+      group.add(mark);
+    }
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    group.add(hit);
+    group.position.copy(TRAY.cpu);
+    group.rotation.x = -0.18;
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'cpu');
+    return group;
+  }
+
+  buildCooler() {
+    const group = new THREE.Group();
+    group.position.copy(TRAY.cooler);
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'cooler');
+
+    const tower = new THREE.Group();
+    group.add(tower);
+    this.coolerTower = tower;
+    const baseMat = this.mat(PALETTE.metal, { metalness: 0.6, roughness: 0.28 });
+    this.rounded(tower, 0.17, 0.025, 0.12, 0, 0.01, 0, baseMat, 0.008, 2);
+    const pipeMat = this.mat(0xc7b08b, { metalness: 0.65, roughness: 0.2 });
+    for (let i = 0; i < 4; i += 1) {
+      const pipe = this.cylinder(tower, 0.008, 0.008, 0.2, -0.06 + i * 0.04, 0.12, -0.02, pipeMat, 8);
+      pipe.rotation.z = 0.015;
+    }
+    const finMat = this.mat(0xcfded9, { metalness: 0.35, roughness: 0.4 });
+    for (let i = 0; i < 11; i += 1) {
+      this.rounded(tower, 0.27, 0.009, 0.16, 0, 0.06 + i * 0.016, 0.0, finMat, 0.003, 1);
+    }
+    const shroud = this.mat(PALETTE.cream, { roughness: 0.5 });
+    this.rounded(tower, 0.28, 0.21, 0.025, 0, 0.15, 0.09, shroud, 0.008, 2);
+    const fan = this.makeFan(0.17, PALETTE.cream);
+    fan.position.set(0, 0.15, 0.115);
+    tower.add(fan);
+    this.coolerTowerFan = fan;
+    this.rounded(tower, 0.28, 0.02, 0.17, 0, 0.275, 0.0, shroud, 0.008, 2);
+
+    const aio = new THREE.Group();
+    group.add(aio);
+    this.coolerAIO = aio;
+    const pumpMat = this.mat(PALETTE.cream, { roughness: 0.38, metalness: 0.15 });
+    const pump = this.cylinder(aio, 0.065, 0.065, 0.05, 0, 0.04, 0.015, pumpMat, 24);
+    pump.rotation.x = Math.PI / 2;
+    const pumpFace = this.cylinder(aio, 0.048, 0.048, 0.012, 0, 0.04, 0.044, this.mat(0x8fe2d1, { roughness: 0.25, emissive: 0x3f9d8c, emissiveIntensity: 0.4 }), 24);
+    pumpFace.rotation.x = Math.PI / 2;
+    // radiator near top of case
+    this.rounded(aio, 0.5, 0.04, 0.13, 0, 0.29, -0.03, this.mat(0xb9d4cd, { roughness: 0.4, metalness: 0.3 }), 0.012, 2);
+    for (let i = 0; i < 3; i += 1) {
+      const fin = this.makeFan(0.11, PALETTE.cream);
+      fin.rotation.x = Math.PI / 2;
+      fin.position.set(-0.16 + i * 0.16, 0.315, -0.03);
+      aio.add(fin);
+    }
+    // soft tubes
+    const tubeMat = this.mat(0xe7d5bb, { roughness: 0.65 });
+    for (let i = 0; i < 2; i += 1) {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.045 + i * 0.09, 0.04, 0.045),
+        new THREE.Vector3(-0.13 + i * 0.04, 0.13, 0.1),
+        new THREE.Vector3(-0.16 + i * 0.1, 0.24, 0.06),
+        new THREE.Vector3(-0.12 + i * 0.16, 0.29, -0.03),
+      ], false, 'catmullrom', 0.4);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.016, 7, false), tubeMat);
+      tube.castShadow = true;
+      aio.add(tube);
+    }
+    aio.visible = false;
+    return group;
+  }
+
+  buildRam() {
+    const group = new THREE.Group();
+    group.position.copy(TRAY.ram);
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'ram');
+    this.ramSticks = [];
+    for (let i = 0; i < 2; i += 1) {
+      const stick = new THREE.Group();
+      stick.position.x = i * 0.038;
+      const pcb = this.rounded(stick, 0.012, 0.225, 0.038, 0, 0, 0, this.mat(0x3d5e57, { roughness: 0.55 }), 0.003, 1);
+      pcb.castShadow = true;
+      const heat = this.rounded(stick, 0.026, 0.17, 0.044, 0, 0.025, 0.004, this.mat(i % 2 ? PALETTE.pink : PALETTE.mint, { roughness: 0.38, metalness: 0.3 }), 0.004, 2);
+      heat.castShadow = true;
+      const gold = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.04), this.mat(PALETTE.gold, { metalness: 0.7, roughness: 0.25 }));
+      gold.position.set(0, -0.126, 0.004);
+      stick.add(gold);
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.048), this.mat(PALETTE.cream, { roughness: 0.5 }));
+      tab.position.set(0, 0.11, 0.004);
+      stick.add(tab);
+      group.add(stick);
+      this.ramSticks.push(stick);
+    }
+    return group;
+  }
+
+  buildGpu() {
+    const group = new THREE.Group();
+    group.position.copy(TRAY.gpu);
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'gpu');
+    this.rounded(group, 0.48, 0.045, 0.23, 0, 0, 0, this.mat(0x4e7771, { roughness: 0.5, metalness: 0.25 }), 0.016, 2);
+    this.rounded(group, 0.46, 0.032, 0.205, 0, 0.032, 0.004, this.mat(PALETTE.cream, { roughness: 0.4 }), 0.014, 2);
+    const fan1 = this.makeFan(0.14, PALETTE.cream);
+    fan1.rotation.x = -Math.PI / 2;
+    fan1.position.set(-0.11, 0.053, 0.01);
+    group.add(fan1);
+    const fan2 = this.makeFan(0.14, PALETTE.cream);
+    fan2.rotation.x = -Math.PI / 2;
+    fan2.position.set(0.11, 0.053, 0.01);
+    group.add(fan2);
+    const rgbMat = new THREE.MeshBasicMaterial({ color: 0xffb2d2, toneMapped: false });
+    const rgb = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.008, 0.006), rgbMat);
+    rgb.position.set(0, 0.037, 0.114);
+    group.add(rgb);
+    this.gpuRgb = rgb;
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.012), this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.3 }));
+    bracket.position.set(-0.238, -0.055, 0.02);
+    group.add(bracket);
+    for (let i = 0; i < 4; i += 1) {
+      const port = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.004), this.mat(0x5f706b));
+      port.position.set(-0.16 + i * 0.037, -0.08, 0.116);
+      group.add(port);
+    }
+    return group;
+  }
+
+  buildPsu() {
+    const group = new THREE.Group();
+    group.position.copy(TRAY.psu);
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'psu');
+    this.rounded(group, 0.35, 0.16, 0.27, 0, 0, 0, this.mat(0xd9e8e2, { roughness: 0.5, metalness: 0.2 }), 0.02, 2);
+    this.rounded(group, 0.33, 0.12, 0.24, 0, 0.017, 0.005, this.mat(0xf3e7d2, { roughness: 0.6 }), 0.018, 2);
+    const grill = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.008, 6, 26), this.mat(PALETTE.metal, { metalness: 0.6, roughness: 0.3 }));
+    grill.rotation.x = Math.PI / 2.1;
+    grill.position.y = 0.083;
+    group.add(grill);
+    const fan = this.makeFan(0.11, PALETTE.cream);
+    fan.rotation.x = -Math.PI / 2;
+    fan.position.y = 0.075;
+    group.add(fan);
+    this.psuFan = fan;
+    const portMat = this.mat(0x5f7a74, { roughness: 0.4 });
+    for (let i = 0; i < 3; i += 1) {
+      const port = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.012), portMat);
+      port.position.set(-0.1 + i * 0.065, -0.015, 0.14);
+      group.add(port);
+    }
+    const labelMat = this.makeTextSprite('COZY 550W', '#7d5a3f', '#fff2d9');
+    labelMat.scale.set(0.16, 0.045, 1);
+    labelMat.position.set(0.03, 0.0, 0.139);
+    group.add(labelMat);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), new THREE.MeshBasicMaterial({ color: 0x74dbc1 }));
+    led.position.set(0.145, 0.03, 0.14);
+    group.add(led);
+    this.psuLed = led;
+    return group;
+  }
+
+  makeTextSprite(text, color = '#6b4c34', bg = '#fff5dd') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.fillStyle = color;
+    ctx.font = '800 52px "Nunito", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 256, 68);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+    return new THREE.Sprite(material);
+  }
+
+  buildCables() {
+    const group = new THREE.Group();
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'cable');
+    const cableMat = this.mat(0xeee1c8, { roughness: 0.76 });
+    const accentMat = this.mat(0xf2a3bd, { roughness: 0.7 });
+    const psu = INSTALL.psu;
+    const cable24 = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(psu.x + 0.1, psu.y + 0.07, psu.z + 0.09),
+      new THREE.Vector3(psu.x + 0.15, 1.13, psu.z + 0.16),
+      new THREE.Vector3(psu.x + 0.18, 1.28, psu.z - 0.18),
+      new THREE.Vector3(CASE_ORIGIN.x - 0.08, 1.33, CASE_ORIGIN.z - 0.36),
+      new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.35, CASE_ORIGIN.z - 0.35),
+      new THREE.Vector3(CASE_ORIGIN.x + 0.22, 1.36, CASE_ORIGIN.z - 0.28),
+    ], false, 'catmullrom', 0.35);
+    const tube1 = new THREE.Mesh(new THREE.TubeGeometry(cable24, 48, 0.012, 7, false), cableMat);
+    tube1.castShadow = true;
+    group.add(tube1);
+    const cableGpu = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(psu.x + 0.08, psu.y + 0.08, psu.z + 0.08),
+      new THREE.Vector3(psu.x + 0.13, 1.1, psu.z + 0.13),
+      new THREE.Vector3(CASE_ORIGIN.x + 0.1, 1.1, CASE_ORIGIN.z + 0.04),
+      new THREE.Vector3(CASE_ORIGIN.x + 0.08, 1.16, CASE_ORIGIN.z + 0.02),
+      new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.18, CASE_ORIGIN.z + 0.01),
+    ], false, 'catmullrom', 0.4);
+    const tube2 = new THREE.Mesh(new THREE.TubeGeometry(cableGpu, 36, 0.009, 6, false), accentMat);
+    tube2.castShadow = true;
+    group.add(tube2);
+    // PCIe connectors
+    for (let i = 0; i < 2; i += 1) {
+      const connector = this.rounded(group, 0.08, 0.035, 0.026, CASE_ORIGIN.x + 0.04 + i * 0.09, 1.19, CASE_ORIGIN.z + 0.015, this.mat(0x4d6862, { roughness: 0.5 }), 0.006, 2);
+      connector.castShadow = true;
+    }
+    return group;
+  }
+
+  buildLooseCable() {
+    const group = new THREE.Group();
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'cable');
+    const start = new THREE.Vector3(CASE_ORIGIN.x + 0.14, 1.04, CASE_ORIGIN.z + 0.1);
+    const curve = new THREE.CatmullRomCurve3([
+      start,
+      new THREE.Vector3(start.x + 0.14, 1.01, start.z + 0.18),
+      new THREE.Vector3(start.x + 0.08, 0.95, start.z + 0.32),
+      new THREE.Vector3(start.x - 0.03, 0.945, start.z + 0.4),
+    ], false, 'catmullrom', 0.45);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.012, 7, false), this.mat(0x8d7a68, { roughness: 0.8 }));
+    tube.castShadow = true;
+    group.add(tube);
+    const plug = this.rounded(group, 0.09, 0.045, 0.035, start.x - 0.04, 0.95, start.z + 0.43, this.mat(PALETTE.pink, { roughness: 0.5 }), 0.008, 2);
+    plug.rotation.y = 0.3;
+    const exposed = this.rounded(group, 0.05, 0.018, 0.02, start.x - 0.008, 0.948, start.z + 0.42, this.mat(PALETTE.gold, { metalness: 0.7, roughness: 0.25 }), 0.004, 1);
+    exposed.rotation.y = 0.3;
+    return group;
+  }
+
+  buildDust() {
+    const group = new THREE.Group();
+    group.position.set(INSTALL.cooler.x, INSTALL.cooler.y + 0.13, INSTALL.cooler.z + 0.01);
+    group.visible = false;
+    this.root.add(group);
+    this.addPickable(group, 'dust');
+    const count = 150;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = (Math.random() - 0.5) * 0.3;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 0.28;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 0.2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+      color: 0xd8c6aa, size: 0.012, transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true,
+    });
+    const points = new THREE.Points(geo, material);
+    group.add(points);
+    this.dustPoints = points;
+    const clickMesh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    group.add(clickMesh);
+    this.dustClick = clickMesh;
+    return group;
+  }
+
+  /* ---------------- bench monitor ---------------- */
+  buildMonitor() {
+    const group = new THREE.Group();
+    group.position.set(-1.62, 0.92, -0.42);
+    group.rotation.y = 0.31;
+    this.root.add(group);
+    const standMat = this.mat(PALETTE.cream, { roughness: 0.52 });
+    this.rounded(group, 0.3, 0.025, 0.2, 0, 0.012, 0, standMat, 0.02, 2);
+    const neck = this.cylinder(group, 0.025, 0.03, 0.2, 0, 0.12, -0.03, standMat, 12);
+    neck.castShadow = true;
+    this.rounded(group, 0.58, 0.37, 0.035, 0, 0.35, 0, this.mat(0xe0cfb3, { roughness: 0.45 }), 0.04, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 400;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.screenCanvas = canvas;
+    this.screenTexture = texture;
+    const screenMat = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.31), screenMat);
+    screen.position.set(0, 0.35, 0.02);
+    group.add(screen);
+    this.monitorScreen = screen;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.006, 8, 8), new THREE.MeshBasicMaterial({ color: 0x7edbc8 }));
+    led.position.set(0.24, 0.19, 0.021);
+    group.add(led);
+    this.monitorLed = led;
+    this.monitor = group;
+  }
+
+  setScreen(mode, detail = '') {
+    if (!this.screenCanvas) return;
+    const ctx = this.screenCanvas.getContext('2d');
+    const w = 640;
+    const h = 400;
+    const palettes = {
+      idle: ['#effcf6', '#bde9df', '#3c7a6e', 'SIAP RAKIT'],
+      boot: ['#fff8e4', '#ffe0ab', '#8d6428', 'MEMERIKSA HARDWARE…'],
+      success: ['#e8fbef', '#a5e7c1', '#2b7653', 'BOOT SUKSES! ✓'],
+      fail: ['#fff0ea', '#ffc0ae', '#a04c3a', 'PERIKSA LAGI'],
+      stress: ['#eef8ff', '#a8d8f2', '#2f6482', 'STRESS TEST'],
+      repair: ['#fff7e0', '#f4d392', '#8a632d', 'MODE SERVIS'],
+    };
+    const [bgA, bgB, ink, title] = palettes[mode] || palettes.idle;
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, bgA);
+    grad.addColorStop(1, bgB);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.28)';
+    ctx.beginPath();
+    ctx.arc(520, 70, 100, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = ink;
+    ctx.font = '800 17px "Nunito", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('WARNET • COZY BENCH', 28, 38);
+    ctx.fillStyle = ink;
+    ctx.font = '800 31px "Baloo 2", "Nunito", sans-serif';
+    ctx.fillText(title, 28, 90);
+    ctx.font = '700 15px "Nunito", sans-serif';
+    ctx.fillStyle = 'rgba(61, 76, 68, .8)';
+    const lines = detail ? detail.split('\n') : ['Tempat servis PC paling hangat di kota.', 'Pilih alat, lalu klik komponen yang menyala.'];
+    lines.slice(0, 6).forEach((line, i) => ctx.fillText(line, 28, 140 + i * 26));
+    ctx.strokeStyle = 'rgba(77, 123, 108, .3)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(22, 22, w - 44, h - 44);
+    // little progress/status blocks
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    for (let i = 0; i < 8; i += 1) {
+      ctx.fillRect(28 + i * 22, h - 52, 13, 13);
+    }
+    ctx.fillStyle = mode === 'success' ? '#58bd90' : 'rgba(93, 146, 130, .6)';
+    ctx.fillRect(28, h - 52, Math.min(8, 8) * 22 - 9, 13);
+    ctx.fillStyle = 'rgba(84, 109, 96, .5)';
+    ctx.font = '700 12px "Nunito", sans-serif';
+    ctx.fillText(mode === 'stress' ? '10 detik uji beban' : 'Meja rakit 3D • WARNET & RAKIT PC', 28, h - 18);
+    this.screenTexture.needsUpdate = true;
+    this.monitorMode = mode;
+  }
+
+  /* ---------------- jobs & tasks ---------------- */
+  startJob(job) {
+    if (!job || this.disposed) return;
+    this.mode = job.mode;
+    this.job = job;
+    this.currentTool = null;
+    this.stepIndex = 0;
+    this.completed = false;
+    this.postPassed = false;
+    this.busy = false;
+    this.postClock = 0;
+    this.testingPost = false;
+    this.stress = null;
+    this.benchPercent = 0;
+    this.mistakes = 0;
+    this.tweens = [];
+    this.dom.toast?.classList.remove('show');
+    this.steps = job.mode === 'repair' ? this.makeRepairSteps(job.station) : this.makeBuildSteps(job.order);
+    if (!this.steps.length) {
+      this.showToast('Tidak ada pekerjaan.', 'bad');
+      return;
+    }
+    if (job.mode === 'repair') this.setupRepair(job.station);
+    else this.setupBuild(job.order);
+    this.applyHeader();
+    this.renderTasks();
+    this.updateUI();
+    this.updateMarker();
+    this.clock.getDelta();
+    audio.play('click');
+  }
+
+  makeRepairSteps(station) {
+    const faults = station.faults.map((fault) => fault.type);
+    const types = new Set(faults);
+    if (types.has('bsod')) {
+      types.add('ram');
+      types.add('cable');
+    }
+    this.faultTypes = types;
+    const defs = {
+      dust: { key: 'dust', tool: 'air', action: 'fix-dust', label: 'Bersihkan debu heatsink', hint: 'Pilih Compressed Air, lalu klik awan debu di cooler.' },
+      paste: { key: 'cpu', tool: 'paste', action: 'fix-paste', label: 'Ganti thermal paste kering', hint: 'Pilih Thermal Paste, lalu klik CPU yang terbuka.' },
+      ram: { key: 'ram', tool: null, action: 'fix-ram', label: 'Duduk-kan RAM sampai clip klik', hint: 'Klik pasangan RAM yang miring untuk snap kembali.' },
+      cable: { key: 'cable', tool: 'cable', action: 'fix-cable', label: 'Sambung kabel yang longgar', hint: 'Pilih Kabel, lalu klik konektor longgar di samping PSU.' },
+      psu: { key: 'psu', tool: 'screw', action: 'fix-psu', label: 'Ganti PSU bermasalah', hint: 'Pilih Obeng, lalu klik PSU di bawah casing.' },
+    };
+    const order = ['dust', 'paste', 'ram', 'cable', 'psu'];
+    const steps = [];
+    order.forEach((type) => {
+      if (types.has(type) && defs[type]) steps.push({ ...defs[type], type });
+    });
+    if (!steps.length) steps.push({ ...defs.dust, type: 'dust' });
+    steps.push({
+      key: 'post', tool: 'power', action: 'post', label: 'Jalankan POST test', hint: 'Pilih Tes Daya, lalu tekan tombol POST Test untuk cek boot.', type: 'post',
+    });
+    return steps;
+  }
+
+  makeBuildSteps(order) {
+    this.faultTypes = new Set();
+    return [
+      { key: 'cpu', tool: null, action: 'install-cpu', label: 'Pasang CPU ke socket', hint: 'Klik chip CPU di baki. Latch akan mengunci otomatis.' },
+      { key: 'cpu', tool: 'paste', action: 'paste-new', label: 'Oleskan thermal paste', hint: 'Pilih Thermal Paste, lalu klik CPU di socket.' },
+      { key: 'cooler', tool: 'screw', action: 'install-cooler', label: 'Pasang CPU cooler', hint: 'Pilih Obeng, lalu klik cooler di baki.' },
+      { key: 'ram', tool: null, action: 'install-ram', label: 'Pasang 2× RAM', hint: 'Klik RAM di baki sampai clip mengunci.' },
+      { key: 'gpu', tool: 'screw', action: 'install-gpu', label: 'Pasang kartu grafis', hint: 'Pilih Obeng, lalu klik GPU di baki.' },
+      { key: 'psu', tool: 'screw', action: 'install-psu', label: 'Pasang PSU modular', hint: 'Pilih Obeng, lalu klik PSU di baki.' },
+      { key: 'cable', tool: 'cable', action: 'install-cable', label: 'Rutekan kabel lewat grommet', hint: 'Pilih Kabel, lalu klik grommet di dinding casing.' },
+      { key: 'post', tool: 'power', action: 'post', label: `POST + stress test 10 detik`, hint: 'Pilih Tes Daya, lalu POST Test dan Stress 10s.' },
+    ];
+  }
+
+  setupBuild(order) {
+    this.trayGroup.visible = true;
+    const aio = order.target === 'Rig Gaming' || order.target === 'Rig Editing';
+    this.coolerType = aio ? 'aio' : 'tower';
+    this.coolerTower.visible = !aio;
+    this.coolerAIO.visible = aio;
+    const part = this.parts;
+    part.cpu.visible = true;
+    part.cpu.position.copy(TRAY.cpu);
+    part.cpu.rotation.set(-0.18, 0, 0);
+    part.cooler.visible = true;
+    part.cooler.position.copy(TRAY.cooler);
+    part.cooler.scale.setScalar(0.6);
+    part.ram.visible = true;
+    part.ram.position.copy(TRAY.ram);
+    part.ram.rotation.set(0, 0, 0);
+    this.ramSticks.forEach((stick) => {
+      stick.position.y = 0;
+      stick.rotation.z = 0;
+    });
+    part.gpu.visible = true;
+    part.gpu.position.copy(TRAY.gpu);
+    part.gpu.rotation.set(0, 0.08, 0);
+    part.psu.visible = true;
+    part.psu.position.copy(TRAY.psu);
+    part.psu.rotation.set(0, 0, 0);
+    part.cables.visible = false;
+    part.looseCable.visible = false;
+    part.dust.visible = false;
+    this.pastePatch.visible = false;
+    this.cpuLatch.rotation.z = -0.85;
+    this.latchOpen = true;
+    this.setFanSpeed(0);
+    this.caseLed.material.color.set(0xd9c8a9);
+    this.caseStrip.material.color.set(0xffb0d3);
+    this.psuLed.material.color.set(0x9a8d75);
+    this.setScreen('idle', `Order: ${order.title}\nBudget: Rp ${order.budget} juta\nTarget: ${order.target}\n\nRakit rapi, lalu uji beban.`);
+  }
+
+  setupRepair(station) {
+    this.trayGroup.visible = true;
+    const aio = station.tier === 'vip';
+    this.coolerType = aio ? 'aio' : 'tower';
+    this.coolerTower.visible = !aio;
+    this.coolerAIO.visible = aio;
+    const types = this.faultTypes;
+    const part = this.parts;
+    part.cpu.visible = true;
+    part.cpu.position.copy(INSTALL.cpu);
+    part.cpu.rotation.set(0, 0, 0);
+    part.cooler.visible = true;
+    part.cooler.position.copy(INSTALL.cooler);
+    part.cooler.scale.setScalar(0.6);
+    part.cooler.rotation.set(0, 0, 0);
+    if (types.has('paste')) {
+      part.cooler.position.y += 0.22;
+      part.cooler.position.z += 0.08;
+    }
+    part.ram.visible = true;
+    part.ram.position.copy(INSTALL.ram);
+    part.ram.rotation.set(0, 0, 0);
+    this.ramSticks.forEach((stick) => {
+      stick.position.y = 0;
+      stick.rotation.z = 0;
+    });
+    if (types.has('ram')) {
+      this.ramSticks[1].position.y = 0.045;
+      this.ramSticks[1].rotation.z = 0.18;
+    }
+    part.gpu.visible = true;
+    part.gpu.position.copy(INSTALL.gpu);
+    part.gpu.rotation.set(0, 0, 0);
+    part.psu.visible = true;
+    part.psu.position.copy(INSTALL.psu);
+    part.psu.rotation.set(0, 0, 0);
+    part.cables.visible = !types.has('cable');
+    part.looseCable.visible = types.has('cable');
+    part.dust.visible = types.has('dust');
+    if (part.dust.visible) {
+      if (this.dustPoints.material) {
+        this.dustPoints.material.opacity = 0.85;
+        this.dustPoints.visible = true;
+      }
+      part.dust.scale.setScalar(1);
+    }
+    this.pastePatch.visible = types.has('paste');
+    if (this.pastePatch.visible) this.pastePatch.material.color.set(0xcabda4);
+    this.cpuLatch.rotation.z = 0;
+    this.latchOpen = false;
+    const powered = !types.has('psu');
+    this.setFanSpeed(powered ? 3.2 : 0);
+    this.caseLed.material.color.set(powered ? 0x7fe0c2 : 0xe17a66);
+    this.caseStrip.material.color.set(powered ? 0xffb0d3 : 0xe17a66);
+    this.psuLed.material.color.set(powered ? 0x69d7ba : 0xe17a66);
+    this.underLightOn = powered;
+    this.caseUnderLight.intensity = powered ? 2.2 : 0.3;
+    this.setScreen('repair', `Servis: ${station.name}\nMasalah: ${station.faults.map((f) => f.label).join(', ')}\n\nIkuti langkah, lalu POST.`);
+  }
+
+  applyHeader() {
+    if (!this.dom.title) return;
+    if (this.mode === 'repair') {
+      const station = this.job.station;
+      this.dom.title.textContent = `Servis • ${station.name}`;
+      const faultText = station.faults.map((fault) => `${fault.icon} ${fault.label}`).join(' · ');
+      this.dom.job.textContent = `${faultText || 'Pemeriksaan menyeluruh'} — diagnosa, perbaiki, lalu uji POST.`;
+    } else {
+      const order = this.job.order;
+      this.dom.title.textContent = `Rakit PC • ${order.title}`;
+      this.dom.job.textContent = `${order.customer} · target ${order.target} · budget Rp ${order.budget} juta · upah ${formatRp(order.payout)}.`;
+    }
+    if (this.dom.result) this.dom.result.textContent = '';
+  }
+
+  renderTasks() {
+    if (!this.dom.tasks) return;
+    const list = this.dom.tasks;
+    list.replaceChildren();
+    this.steps.forEach((step, index) => {
+      const li = document.createElement('li');
+      const done = index < this.stepIndex || this.completed;
+      const active = index === this.stepIndex && !this.completed;
+      li.classList.toggle('is-done', done);
+      li.classList.toggle('is-active', active);
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.textContent = done ? '✓' : String(index + 1);
+      const text = document.createElement('span');
+      text.textContent = step.label;
+      li.append(tick, text);
+      list.appendChild(li);
+    });
+  }
+
+  updateUI() {
+    if (!this.dom.tasks) return;
+    this.renderTasks();
+    const total = this.steps.length;
+    const completedSteps = this.completed ? total : Math.min(this.stepIndex, total);
+    const percent = total ? Math.round((completedSteps / total) * 100) : 0;
+    if (this.dom.progressBar) this.dom.progressBar.style.width = `${percent}%`;
+    if (this.dom.progressText) this.dom.progressText.textContent = `${percent}%`;
+    const step = this.steps[this.stepIndex];
+    const isPostStep = step?.action === 'post';
+    const stressRunning = Boolean(this.stress);
+    if (this.dom.post) {
+      this.dom.post.disabled = this.completed || this.busy || this.testingPost || Boolean(this.stress)
+        || !isPostStep || this.postPassed || this.currentTool !== 'power';
+    }
+    if (this.dom.benchmark) {
+      this.dom.benchmark.disabled = this.mode !== 'build' || this.completed || this.busy
+        || stressRunning || !this.postPassed;
+    }
+    if (this.dom.benchWrap) this.dom.benchWrap.hidden = !stressRunning && !this.benchPercent;
+    if (this.dom.benchBar) this.dom.benchBar.style.width = `${this.benchPercent}%`;
+    if (this.dom.benchScore) this.dom.benchScore.textContent = `${Math.round(this.benchPercent)}%`;
+    if (this.dom.benchLabel) this.dom.benchLabel.textContent = stressRunning ? 'Uji beban CPU + GPU…' : 'Stress test 10 detik';
+    if (this.dom.result) {
+      if (this.completed) {
+        this.dom.result.textContent = this.mode === 'repair'
+          ? '✅ POST sukses. PC kembali ke booth!'
+          : '✅ Stress test stabil. Pesanan selesai!';
+        this.dom.result.style.color = '#2f8064';
+      } else if (this.postPassed) {
+        this.dom.result.textContent = '✅ POST sukses. Lanjutkan stress test 10 detik.';
+        this.dom.result.style.color = '#2f8064';
+      } else if (this.stepIndex >= this.steps.length - 1) {
+        this.dom.result.textContent = 'Rakitan lengkap. Jalankan POST Test.';
+        this.dom.result.style.color = '#8b6a42';
+      } else {
+        this.dom.result.textContent = '';
+      }
+    }
+    if (this.dom.hint) {
+      let hint;
+      if (this.completed) hint = 'Pekerjaan selesai. Kamu bisa kembali ke lantai warnet.';
+      else if (this.stress) hint = 'Stress test berjalan. Kipas berputar kencang…';
+      else if (this.testingPost) hint = 'POST sedang memeriksa CPU, RAM, GPU, dan PSU…';
+      else if (this.busy) hint = 'Menyelesaikan langkah…';
+      else if (this.postPassed && this.mode === 'build') hint = 'POST OK! Klik tombol Stress 10s untuk menyelesaikan pesanan.';
+      else if (isPostStep && this.currentTool !== 'power') hint = 'Pilih Tes Daya dulu, lalu tekan tombol POST Test.';
+      else if (isPostStep) hint = 'Tes Daya siap. Klik tombol POST Test.';
+      else if (!step) hint = 'Pilih pekerjaan.';
+      else if (step.tool && this.currentTool !== step.tool) hint = `Pilih ${TOOL_NAMES[step.tool]} dulu, lalu klik komponen yang ditandai.`;
+      else hint = step.hint;
+      this.dom.hint.textContent = hint;
+    }
+  }
+
+  setTool(tool) {
+    this.currentTool = tool;
+    if (this.dom.hint) {
+      const step = this.steps[this.stepIndex];
+      if (step?.action === 'post') {
+        this.dom.hint.textContent = tool === 'power'
+          ? 'Tes Daya siap. Klik tombol POST Test.'
+          : `Pilih Tes Daya dulu untuk menyalakan PC.`;
+      } else if (step?.tool && tool !== step.tool) this.dom.hint.textContent = `Alat ini belum cocok. Yang dibutuhkan: ${TOOL_NAMES[step.tool]}.`;
+      else if (step) this.dom.hint.textContent = step.hint;
+    }
+    this.updateUI();
+    audio.play('click');
+  }
+
+  completeCurrentStep() {
+    const step = this.steps[this.stepIndex];
+    if (!step || this.completed) return;
+    if (step.action === 'post') return;
+    if (step.tool && this.currentTool !== step.tool) {
+      this.mistakes += 1;
+      this.showToast(`Pilih ${TOOL_NAMES[step.tool]} dulu.`, 'bad');
+      audio.play('error');
+      return;
+    }
+    this.busy = true;
+    this.updateUI();
+    const done = () => {
+      if (this.disposed) return;
+      this.busy = false;
+      this.stepIndex += 1;
+      this.updateUI();
+      this.updateMarker();
+      if (this.stepIndex >= this.steps.length - 1 && this.dom.result) {
+        this.dom.result.textContent = 'Rakitan lengkap. Jalankan POST Test.';
+      }
+    };
+    switch (step.action) {
+      case 'install-cpu':
+        audio.play('ratchet');
+        this.animatePart(this.parts.cpu, INSTALL.cpu, new THREE.Euler(0, 0, 0), 0.72, () => {
+          this.closeLatch();
+        });
+        this.addTween(0.8, () => {}, done);
+        break;
+      case 'fix-dust':
+        audio.play('air');
+        this.addTween(0.55, (t) => {
+          if (this.dustPoints?.material) this.dustPoints.material.opacity = 0.85 * (1 - t);
+          this.parts.dust.scale.setScalar(1 - t * 0.3);
+          this.setFanSpeed(4.2 * t + 1.2);
+        }, () => {
+          this.parts.dust.visible = false;
+          this.setFanSpeed(4.2);
+          this.caseLed.material.color.set(0x7fe0c2);
+          done();
+        });
+        break;
+      case 'dark':
+        done();
+        break;
+      case 'fix-paste':
+      case 'paste-new':
+        audio.play('click');
+        this.pastePatch.visible = true;
+        this.pastePatch.material.color.set(0xe8dcc3);
+        this.addTween(0.6, (t) => {
+          this.pastePatch.scale.setScalar(0.5 + t * 0.5);
+        }, () => {
+          if (step.action === 'fix-paste') {
+            const start = this.parts.cooler.position.clone();
+            this.addTween(0.5, (t) => {
+              this.parts.cooler.position.lerpVectors(start, INSTALL.cooler, easeOut(t));
+            }, done);
+          } else {
+            this.pastePatch.visible = true;
+            done();
+          }
+        });
+        break;
+      case 'fix-ram':
+        audio.play('cable');
+        this.addTween(0.45, (t) => {
+          this.ramSticks[1].position.y = 0.045 * (1 - t);
+          this.ramSticks[1].rotation.z = 0.18 * (1 - t);
+        }, done);
+        break;
+      case 'install-ram':
+        audio.play('cable');
+        this.animatePart(this.parts.ram, INSTALL.ram, new THREE.Euler(0, 0, 0), 0.55, done);
+        break;
+      case 'install-cooler':
+        audio.play('ratchet');
+        this.animatePart(this.parts.cooler, INSTALL.cooler, new THREE.Euler(0, 0, 0), 0.6, () => {
+          this.parts.cooler.scale.setScalar(0.6);
+          done();
+        });
+        break;
+      case 'install-gpu':
+        audio.play('ratchet');
+        this.animatePart(this.parts.gpu, INSTALL.gpu, new THREE.Euler(0, 0, 0), 0.6, done);
+        break;
+      case 'install-psu':
+        audio.play('ratchet');
+        this.animatePart(this.parts.psu, INSTALL.psu, new THREE.Euler(0, 0, 0), 0.55, done);
+        break;
+      case 'fix-cable':
+        audio.play('cable');
+        this.parts.looseCable.visible = false;
+        this.parts.cables.visible = true;
+        this.addTween(0.4, (t) => {
+          this.parts.cables.scale.setScalar(0.98 + t * 0.02);
+        }, done);
+        break;
+      case 'install-cable':
+        audio.play('cable');
+        this.parts.cables.visible = true;
+        this.parts.cables.scale.setScalar(0.96);
+        this.addTween(0.45, (t) => {
+          this.parts.cables.scale.setScalar(0.96 + t * 0.04);
+        }, done);
+        break;
+      case 'fix-psu':
+        audio.play('spark');
+        this.psuLed.material.color.set(0x69d7ba);
+        this.caseLed.material.color.set(0x7fe0c2);
+        this.parts.psu.position.copy(INSTALL.psu);
+        this.setFanSpeed(2.6);
+        this.caseUnderLight.intensity = 2.0;
+        this.addTween(0.45, () => {}, done);
+        break;
+      default:
+        done();
+        break;
+    }
+  }
+
+  closeLatch() {
+    if (!this.cpuLatch) return;
+    const start = this.cpuLatch.rotation.z;
+    this.addTween(0.35, (t) => {
+      this.cpuLatch.rotation.z = start * (1 - easeOut(t));
+    });
+  }
+
+  animatePart(object, position, rotation, duration, onDone) {
+    const from = object.position.clone();
+    const fromRot = object.rotation.clone();
+    this.addTween(duration, (t) => {
+      const k = easeOut(t);
+      object.position.lerpVectors(from, position, k);
+      object.rotation.x = fromRot.x + (rotation.x - fromRot.x) * k;
+      object.rotation.y = fromRot.y + (rotation.y - fromRot.y) * k;
+      object.rotation.z = fromRot.z + (rotation.z - fromRot.z) * k;
+    }, onDone);
+  }
+
+  runPost() {
+    const step = this.steps[this.stepIndex];
+    if (!step || step.action !== 'post' || this.busy || this.testingPost || this.completed || this.postPassed) return;
+    if (this.currentTool !== 'power') {
+      this.showToast('Pilih Tes Daya dulu sebelum POST.', 'bad');
+      audio.play('error');
+      return;
+    }
+    this.busy = true;
+    this.testingPost = true;
+    this.postClock = 1.55;
+    this.setScreen('boot', 'Memeriksa memori…\nMemeriksa CPU…\nMemeriksa GPU…\nMenyala…');
+    audio.play('post');
+    this.updateUI();
+  }
+
+  finishPost() {
+    this.testingPost = false;
+    this.busy = false;
+    this.postPassed = true;
+    this.setFanSpeed(3.4);
+    this.psuLed.material.color.set(0x69d7ba);
+    this.caseLed.material.color.set(0x7fe0c2);
+    this.caseUnderLight.intensity = 2.2;
+    this.setScreen('success', 'CPU  : OK\nRAM  : 2× OK\nGPU  : OK\nPSU  : stabil\n\nPOST sukses!');
+    audio.play('post');
+    if (this.mode === 'repair') {
+      this.completed = true;
+      this.stepIndex = this.steps.length;
+      this.benchPercent = 100;
+      this.updateUI();
+      this.updateMarker();
+      this.showToast('Servis selesai! PC siap kembali ke booth.', 'good');
+      this.callbacks.onComplete?.({
+        mode: 'repair',
+        stationId: this.job.station.id,
+        stationName: this.job.station.name,
+      });
+      return;
+    }
+    this.showToast('POST sukses. Sekarang jalankan stress test 10 detik!', 'good');
+    this.updateUI();
+    this.updateMarker();
+  }
+
+  runBenchmark() {
+    if (this.mode !== 'build' || !this.postPassed || this.busy || this.stress || this.completed) return;
+    this.stress = { elapsed: 0, duration: 10 };
+    this.benchPercent = 0;
+    this.busy = true;
+    this.setFanSpeed(7);
+    this.setScreen('stress', 'Uji beban CPU + GPU\n10 detik\n\nJangan sentuh kabel…');
+    this.showToast('Stress test dimulai. Tahan 10 detik!', '');
+    this.updateUI();
+    audio.play('ratchet');
+  }
+
+  finishBuild() {
+    if (this.completed) return;
+    this.stress = null;
+    this.busy = false;
+    this.completed = true;
+    this.stepIndex = this.steps.length;
+    this.benchPercent = 100;
+    this.setFanSpeed(2.8);
+    this.setScreen('success', 'STRESS TEST 100%\nSuhu stabil 61°C\nFPS 144 rata-rata\n\nRakitan lulus!');
+    this.updateUI();
+    this.updateMarker();
+    this.showToast('Stress test selesai. Pesanan lulus!', 'good');
+    audio.play('post');
+    const quality = clampNum(1 - this.mistakes * 0.02, 0.7, 1);
+    this.callbacks.onComplete?.({
+      mode: 'build',
+      orderId: this.job.order.id,
+      quality,
+    });
+  }
+
+  setFanSpeed(speed) {
+    this.fanRotors.forEach((fan, index) => {
+      fan.userData.spinSpeed = speed * (0.8 + (index % 3) * 0.1);
+    });
+  }
+
+  /* ---------------- feedback ---------------- */
+  showToast(text, tone = '') {
+    if (!this.dom.toast) return;
+    this.dom.toast.textContent = text;
+    this.dom.toast.classList.toggle('bad', tone === 'bad');
+    this.dom.toast.classList.add('show');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      if (!this.disposed) this.dom.toast.classList.remove('show');
+    }, 2600);
+  }
+
+  ensureMarker() {
+    if (this.marker || this.disposed) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(128, 128);
+    ctx.strokeStyle = '#ffb75f';
+    ctx.lineWidth = 13;
+    ctx.setLineDash([24, 15]);
+    ctx.beginPath(); ctx.arc(0, 0, 88, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,255,255,.9)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(0, 0, 99, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffd085';
+    ctx.beginPath(); ctx.arc(0, -105, 7, 0, Math.PI * 2); ctx.fill();
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false });
+    const marker = new THREE.Sprite(material);
+    marker.scale.set(0.26, 0.26, 1);
+    marker.renderOrder = 20;
+    this.scene.add(marker);
+    this.marker = marker;
+  }
+
+  currentTarget() {
+    const step = this.steps[this.stepIndex];
+    if (!step) return null;
+    const key = step.key;
+    if (key === 'dust') return this.parts.dust;
+    if (key === 'cpu') return this.parts.cpu;
+    if (key === 'cooler') return this.parts.cooler;
+    if (key === 'ram') return this.parts.ram;
+    if (key === 'gpu') return this.parts.gpu;
+    if (key === 'psu') return this.parts.psu;
+    if (key === 'cable') {
+      if (this.mode === 'repair' && this.faultTypes.has('cable')) return this.parts.looseCable;
+      return this.cableTargetGroup;
+    }
+    return null;
+  }
+
+  updateMarker() {
+    if (this.completed || this.steps[this.stepIndex]?.action === 'post') {
+      if (this.marker) this.marker.visible = false;
+      return;
+    }
+    const target = this.currentTarget();
+    if (!target || !target.visible) {
+      if (this.marker) this.marker.visible = false;
+      return;
+    }
+    this.ensureMarker();
+    if (!this.marker) return;
+    const box = new THREE.Box3().setFromObject(target);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    this.marker.position.copy(center);
+    this.marker.position.y = box.max.y + 0.09;
+    this.marker.visible = true;
+    this.marker.userData.target = target;
+  }
+
+  /* ---------------- input, loop, disposal ---------------- */
+  setupControls() {
+    this.bindEvents = [];
+    const bind = (target, type, fn, options) => {
+      target.addEventListener(type, fn, options);
+      this.bindEvents.push({ target, type, fn, options });
+    };
+    const canvas = this.canvas;
+    const hoverAt = (event) => this.interactableParts.length ? this.raycastAt(event) : null;
+    const releaseLock = () => {
+      this.dragLocked = false;
+      if (this.controls && !this.cameraTween) this.controls.enabled = true;
+    };
+
+    bind(canvas, 'pointerdown', (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      this.pointer.down = true;
+      this.pointer.dragged = false;
+      this.pointer.startX = event.clientX;
+      this.pointer.startY = event.clientY;
+      this.pointer.x = event.clientX;
+      this.pointer.y = event.clientY;
+      const hit = hoverAt(event);
+      this.pointer.hitPart = Boolean(hit);
+      if (hit) {
+        // Component drag / click must never orbit the camera.
+        this.dragLocked = true;
+        if (this.controls) this.controls.enabled = false;
+        this.setHover(hit.object, event.clientX, event.clientY);
+        event.stopImmediatePropagation();
+      }
+      try { canvas.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+    }, { capture: true });
+
+    bind(canvas, 'pointermove', (event) => {
+      this.pointer.x = event.clientX;
+      this.pointer.y = event.clientY;
+      if (this.pointer.down) {
+        if (Math.hypot(event.clientX - this.pointer.startX, event.clientY - this.pointer.startY) > 4) {
+          this.pointer.dragged = true;
+        }
+        return;
+      }
+      const hit = hoverAt(event);
+      this.setHover(hit?.object || null, event.clientX, event.clientY);
+    });
+
+    bind(canvas, 'pointerup', (event) => {
+      if (!this.pointer.down) return;
+      this.pointer.down = false;
+      try { canvas.releasePointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+      const shouldPick = this.pointer.hitPart && !this.pointer.dragged;
+      this.pointer.hitPart = false;
+      releaseLock();
+      if (shouldPick) {
+        // Short delay lets a double-click focus the camera without also firing the pick twice.
+        const point = { clientX: event.clientX, clientY: event.clientY };
+        window.clearTimeout(this.pickTimer);
+        this.pickTimer = window.setTimeout(() => {
+          this.pickTimer = null;
+          if (!this.disposed) this.handlePick(point);
+        }, 210);
+      }
+    });
+
+    bind(canvas, 'pointercancel', () => {
+      this.pointer.down = false;
+      this.pointer.hitPart = false;
+      releaseLock();
+    });
+    bind(canvas, 'pointerleave', () => {
+      if (!this.pointer.down) this.setHover(null);
+    });
+    bind(canvas, 'dblclick', (event) => {
+      window.clearTimeout(this.pickTimer);
+      this.pickTimer = null;
+      const hit = hoverAt(event);
+      if (hit) this.focusPart(hit.object);
+    });
+    bind(canvas, 'contextmenu', (event) => event.preventDefault());
+    bind(window, 'resize', () => this.resize());
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(this.container);
+    }
+
+    const presetButtons = {
+      'wb-cam-front': 'front',
+      'wb-cam-back': 'back',
+      'wb-cam-top': 'top',
+      'wb-cam-reset': 'reset',
+    };
+    Object.entries(presetButtons).forEach(([id, preset]) => {
+      const button = document.getElementById(id);
+      if (button) bind(button, 'click', () => this.setCameraPreset(preset));
+    });
+  }
+
+  resize() {
+    if (this.disposed || !this.renderer || !this.camera) return;
+    const width = Math.max(1, this.container.clientWidth || 800);
+    const height = Math.max(1, this.container.clientHeight || 600);
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  startLoop() {
+    const tick = () => {
+      if (this.disposed) return;
+      this.frameId = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, this.clock.getDelta());
+      this.update(dt);
+      this.renderer.render(this.scene, this.camera);
+    };
+    this.frameId = requestAnimationFrame(tick);
+  }
+
+  update(dt) {
+    this.updateCameraTween(dt);
+    this.controls?.update();
+    if (this.hoveredPart && !this.hoveredPart.visible) this.clearHover();
+    this.updateTweens(dt);
+    const now = performance.now() * 0.001;
+
+    this.fanRotors.forEach((fan) => {
+      const rotor = fan.userData.rotor;
+      if (!rotor) return;
+      const speed = fan.userData.spinSpeed || 0;
+      rotor.rotation.z += speed * dt * (fan.userData.direction || 1);
+    });
+
+    if (this.parts?.dust?.visible) {
+      this.parts.dust.position.y = INSTALL.cooler.y + 0.13 + Math.sin(now * 1.4) * 0.008;
+      if (this.dustPoints) this.dustPoints.rotation.y += dt * 0.22;
+    }
+    if (this.monitorLed) {
+      this.monitorLed.material.color.setHex(Math.sin(now * 4) > 0 ? 0x7edbc8 : 0x4b9c8a);
+    }
+    if (this.plant) this.plant.rotation.y = Math.sin(now * 0.5) * 0.03;
+
+    if (this.marker?.visible) {
+      const pulse = 1 + Math.sin(now * 5) * 0.08;
+      this.marker.scale.set(0.26 * pulse, 0.26 * pulse, 1);
+    }
+
+    if (this.testingPost && this.postClock > 0) {
+      this.postClock -= dt;
+      if (this.postClock <= 0) this.finishPost();
+    }
+
+    if (this.stress) {
+      this.stress.elapsed += dt;
+      this.benchPercent = clampNum((this.stress.elapsed / this.stress.duration) * 100, 0, 100);
+      if (this.dom.benchBar) this.dom.benchBar.style.width = `${this.benchPercent}%`;
+      if (this.dom.benchScore) this.dom.benchScore.textContent = `${Math.round(this.benchPercent)}%`;
+      if (this.stress.elapsed >= this.stress.duration) this.finishBuild();
+    }
+  }
+
+  updateTweens(dt) {
+    if (!this.tweens.length) return;
+    for (let i = this.tweens.length - 1; i >= 0; i -= 1) {
+      const tween = this.tweens[i];
+      tween.elapsed += dt;
+      const t = clampNum(tween.elapsed / tween.duration, 0, 1);
+      tween.onUpdate?.(t);
+      if (t < 1) continue;
+      this.tweens.splice(i, 1);
+      tween.onDone?.();
+    }
+  }
+
+  addTween(duration, onUpdate, onDone) {
+    this.tweens.push({ duration: Math.max(0.01, duration), elapsed: 0, onUpdate, onDone });
+  }
+
+  raycastAt(event, wantedKey = null) {
+    if (!this.raycaster) this.raycaster = new THREE.Raycaster();
+    if (!this.raycaster.params.Points) this.raycaster.params.Points = {};
+    this.raycaster.params.Points.threshold = 0.028;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
+    const hits = this.raycaster.intersectObjects(this.interactableParts, false);
+    let fallback = null;
+    for (const hit of hits) {
+      const node = this.resolvePartRoot(hit.object);
+      if (!node?.userData.workbenchKey) continue;
+      let visible = true;
+      let walk = hit.object;
+      while (walk && walk !== node.parent) {
+        if (!walk.visible) { visible = false; break; }
+        walk = walk.parent;
+      }
+      if (!visible) continue;
+      const found = { key: node.userData.workbenchKey, object: node, point: hit.point };
+      if (!wantedKey || found.key === wantedKey) return found;
+      if (!fallback) fallback = found;
+    }
+    return fallback;
+  }
+
+  handlePick(event) {
+    if (this.completed || this.busy || !this.steps.length) return;
+    const step = this.steps[this.stepIndex];
+    if (!step || step.action === 'post') return;
+    const hit = this.raycastAt(event, step.key);
+    if (!hit) return;
+    if (hit.key === step.key) {
+      this.completeCurrentStep();
+      return;
+    }
+    this.mistakes += 1;
+    this.showToast('Bukan komponen itu. Ikuti tanda oranye.', 'bad');
+    audio.play('error');
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.frameId) cancelAnimationFrame(this.frameId);
+    this.frameId = null;
+    window.clearTimeout(this.toastTimer);
+    window.clearTimeout(this.pickTimer);
+    this.pickTimer = null;
+    this.dom.toast?.classList.remove('show');
+    this.resizeObserver?.disconnect();
+    (this.bindEvents || []).forEach(({ target, type, fn, options }) => {
+      target.removeEventListener(type, fn, options);
+    });
+    this.bindEvents = [];
+    this.tweens = [];
+    this.pickables = [];
+    this.interactableParts = [];
+    this.cameraTween = null;
+    this.clearHover();
+    this.controls?.dispose();
+    this.controls = null;
+
+    this.scene?.traverse((object) => {
+      if (object.geometry) object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+      materials.forEach((material) => {
+        Object.values(material).forEach((value) => {
+          if (value && value.isTexture) value.dispose();
+        });
+        material.dispose();
+      });
+    });
+    this.screenTexture?.dispose();
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss?.();
+      this.renderer.domElement?.remove();
+    }
+    this.scene = null;
+    this.camera = null;
+    this.renderer = null;
+    this.canvas = null;
+    this.marker = null;
+    this.parts = null;
+    if (this.container) this.container.replaceChildren();
+  }
+}
+
+export function createWorkbench(container, callbacks = {}) {
+  return new Workbench3D(container, callbacks);
+}
+
