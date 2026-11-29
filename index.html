@@ -52,7 +52,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-icon" aria-hidden="true">🖥️</span>
-      <div>
+      <div class="brand-text">
         <h1>Warnet &amp; Rakit PC</h1>
         <p class="brand-tag">Simulator</p>
       </div>
@@ -62,32 +62,32 @@
       <div class="stat stat-cash" title="Uang tunai">
         <span class="stat-ico" aria-hidden="true">💰</span>
         <span class="stat-label">Kas</span>
-        <strong id="hud-cash">Rp 15.000.000</strong>
+        <strong id="hud-cash" class="stat-value">Rp 15.000.000</strong>
       </div>
       <div class="stat" title="Reputasi">
         <span class="stat-ico" aria-hidden="true">⭐</span>
         <span class="stat-label">Reputasi</span>
-        <strong id="hud-reputation">3.0</strong>
+        <strong id="hud-reputation" class="stat-value">3.0</strong>
       </div>
       <div class="stat" title="Pelanggan hari ini">
         <span class="stat-ico" aria-hidden="true">🧑‍🤝‍🧑</span>
         <span class="stat-label">Pelanggan</span>
-        <strong id="hud-customers">0</strong>
+        <strong id="hud-customers" class="stat-value">0</strong>
       </div>
       <div class="stat" title="Hari ke">
         <span class="stat-ico" aria-hidden="true">☀️</span>
         <span class="stat-label">Hari</span>
-        <strong id="hud-day">1</strong>
+        <strong id="hud-day" class="stat-value">1</strong>
       </div>
     </div>
 
     <nav class="top-actions" aria-label="Aksi utama">
-      <button id="btn-floor-mode" class="btn btn-chip is-active" type="button">🏡 Lantai Warnet</button>
-      <button id="btn-open-workbench" class="btn btn-chip" type="button">🔧 Meja Rakit</button>
-      <button id="btn-shop" class="btn btn-chip" type="button">🛍️ Toko</button>
-      <button id="btn-furniture" class="btn btn-chip" type="button">🪑 Furnitur &amp; Ruko</button>
-      <button id="btn-manage" class="btn btn-chip" type="button">⚙️ Atur Warnet</button>
-      <button id="btn-staff" class="btn btn-chip" type="button">🧑‍💼 Karyawan</button>
+      <button id="btn-floor-mode" class="btn btn-chip is-active" type="button" aria-label="Lantai Warnet"><span class="chip-ico" aria-hidden="true">🏡</span><span class="chip-label">Lantai</span></button>
+      <button id="btn-open-workbench" class="btn btn-chip" type="button" aria-label="Meja Rakit"><span class="chip-ico" aria-hidden="true">🔧</span><span class="chip-label">Meja Rakit</span></button>
+      <button id="btn-shop" class="btn btn-chip" type="button" aria-label="Toko"><span class="chip-ico" aria-hidden="true">🛍️</span><span class="chip-label">Toko</span></button>
+      <button id="btn-furniture" class="btn btn-chip" type="button" aria-label="Furnitur dan Ruko"><span class="chip-ico" aria-hidden="true">🪑</span><span class="chip-label">Furnitur</span></button>
+      <button id="btn-manage" class="btn btn-chip" type="button" aria-label="Atur Warnet"><span class="chip-ico" aria-hidden="true">⚙️</span><span class="chip-label">Atur</span></button>
+      <button id="btn-staff" class="btn btn-chip" type="button" aria-label="Karyawan"><span class="chip-ico" aria-hidden="true">🧑‍💼</span><span class="chip-label">Karyawan</span></button>
       <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
       <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
     </nav>
@@ -127,11 +127,11 @@
       <div id="workbench-canvas-wrap" class="workbench-canvas-wrap"></div>
       <div class="workbench-hud">
         <header class="wb-head">
-          <div>
-            <p class="eyebrow">Meja Rakit / Servis</p>
-            <h2 id="wb-title">Bongkar &amp; Rakit</h2>
-            <p id="wb-job" class="wb-job">Pilih meja warnet yang rusak atau ambil pesanan rakit.</p>
-          </div>
+          <p class="wb-head-line">
+            <span class="eyebrow">Meja Rakit / Servis</span>
+            <strong id="wb-title">Bongkar &amp; Rakit</strong>
+            <span id="wb-job" class="wb-job">Pilih meja warnet yang rusak atau ambil pesanan rakit.</span>
+          </p>
           <button id="wb-exit" class="btn btn-soft" type="button">← Kembali ke Warnet</button>
         </header>
 
@@ -185,6 +185,7 @@
         <div id="wb-toast" class="wb-toast" aria-live="polite"></div>
         <div id="wb-part-tooltip" class="wb-part-tooltip" hidden></div>
       </div>
+      <div id="wb-step-badge" class="wb-step-badge" hidden aria-live="polite"></div>
     </section>
   </main>
 

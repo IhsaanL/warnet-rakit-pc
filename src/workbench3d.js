@@ -81,6 +81,10 @@ export class Workbench3D {
     this.interactableParts = [];
     this.hoveredPart = null;
     this.hoveredMaterials = [];
+    this.stepHighlight = [];
+    this.highlightMaterials = new Set();
+    this.badgeAnchor = null;
+    this.guideLine = null;
     this.cameraTween = null;
     this.dragLocked = false;
     this.pickTimer = null;
@@ -104,6 +108,7 @@ export class Workbench3D {
       result: document.getElementById('wb-result'),
       toast: document.getElementById('wb-toast'),
       tooltip: document.getElementById('wb-part-tooltip'),
+      stepBadge: document.getElementById('wb-step-badge'),
     };
     this.clock = new THREE.Clock();
     this.pointer = {
@@ -376,7 +381,7 @@ export class Workbench3D {
       if (!child.isMesh) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       materials.forEach((material) => {
-        if (!material?.emissive || seen.has(material)) return;
+        if (!material?.emissive || seen.has(material) || this.highlightMaterials.has(material)) return;
         seen.add(material);
         this.hoveredMaterials.push({
           material,
@@ -622,7 +627,9 @@ export class Workbench3D {
       g.add(vent);
     }
     // power button + tiny LEDs
-    this.cylinder(g, 0.025, 0.025, 0.015, 0.24, 0.785, 0.31, this.mat(PALETTE.orange, { roughness: 0.4 }), 16).rotation.x = Math.PI / 2;
+    this.powerButton = this.cylinder(g, 0.025, 0.025, 0.015, 0.24, 0.785, 0.31, this.mat(PALETTE.orange, { roughness: 0.4 }), 16);
+    this.powerButton.rotation.x = Math.PI / 2;
+    this.addPickable(this.powerButton, 'cable');
     const ledMat = new THREE.MeshBasicMaterial({ color: 0x9ce8cb, toneMapped: false });
     this.caseLed = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), ledMat);
     this.caseLed.position.set(0.16, 0.704, 0.365);
@@ -639,21 +646,16 @@ export class Workbench3D {
     g.add(underLight);
     this.caseUnderLight = underLight;
 
-    // rubber cable grommets
+    // rubber cable grommets (right / top / bottom openings)
     const rubber = this.mat(PALETTE.rubber, { roughness: 0.85 });
-    [[-0.2, 0.51], [-0.2, 0.38], [0.21, 0.32]].forEach(([x, y]) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.009, 7, 18), rubber);
-      ring.position.set(x, y, -0.368);
-      g.add(ring);
-    });
-    const cableTarget = this.addPickable(new THREE.Group(), 'cable');
-    cableTarget.position.copy(INSTALL.cable);
-    const targetGrommet = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 8, 20), this.mat(0x587d74, { roughness: 0.6 }));
-    cableTarget.add(targetGrommet);
-    const invisible = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
-    cableTarget.add(invisible);
-    this.root.add(cableTarget);
-    this.cableTargetGroup = cableTarget;
+    [['grommetRight', 0.21, 0.32], ['grommetTop', -0.2, 0.51], ['grommetBottom', -0.2, 0.38]]
+      .forEach(([key, x, y]) => {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.009, 7, 18), rubber);
+        ring.position.set(x, y, -0.368);
+        g.add(ring);
+        this[key] = ring;
+        this.addPickable(ring, 'cable');
+      });
 
     // rear exhaust fan
     const rearFan = this.makeFan(0.17, PALETTE.cream);
@@ -686,8 +688,8 @@ export class Workbench3D {
     }
     // CPU socket hardware
     const socketMat = this.mat(0x445b58, { roughness: 0.4, metalness: 0.25 });
-    this.rounded(mobo, 0.14, 0.14, 0.025, 0.02, 0.115, 0.025, socketMat, 0.008, 2);
-    this.rounded(mobo, 0.12, 0.12, 0.014, 0.02, 0.115, 0.045, this.mat(0x7a8d87, { roughness: 0.32, metalness: 0.3 }), 0.005, 2);
+    this.socketPlate = this.rounded(mobo, 0.14, 0.14, 0.025, 0.02, 0.115, 0.025, socketMat, 0.008, 2);
+    this.socketInner = this.rounded(mobo, 0.12, 0.12, 0.014, 0.02, 0.115, 0.045, this.mat(0x7a8d87, { roughness: 0.32, metalness: 0.3 }), 0.005, 2);
     // retention latch
     const pivot = new THREE.Group();
     pivot.position.set(-0.06, 0.115, 0.05);
@@ -705,10 +707,12 @@ export class Workbench3D {
     this.rounded(mobo, 0.035, 0.12, 0.026, 0.18, 0.18, 0.025, this.mat(0xc6d5d0, { roughness: 0.35, metalness: 0.4 }), 0.008, 2);
     // RAM slots
     const slotMat = this.mat(0x334c48, { roughness: 0.5 });
+    this.ramSlotMeshes = [];
     for (let i = 0; i < 2; i += 1) {
       const slot = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.25, 0.018), slotMat);
       slot.position.set(0.16 + i * 0.045, 0.02, 0.055);
       mobo.add(slot);
+      this.ramSlotMeshes.push(slot);
       const clipTop = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.018, 0.018), this.mat(0xe9d5b4, { roughness: 0.5 }));
       clipTop.position.set(0.16 + i * 0.045, 0.15, 0.055);
       mobo.add(clipTop);
@@ -721,7 +725,18 @@ export class Workbench3D {
       const pcie = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.018, 0.02), slotMat);
       pcie.position.set(-0.01, -0.08 - i * 0.07, 0.06);
       mobo.add(pcie);
+      if (i === 0) this.pcieSlot = pcie;
     }
+    // ATX 24-pin header (right side)
+    this.mobo24Pin = this.rounded(mobo, 0.03, 0.13, 0.032, 0.245, 0.02, 0.032, socketMat, 0.006, 2);
+    this.addPickable(this.mobo24Pin, 'cable');
+    // 8-pin EPS CPU header (top-left corner)
+    this.cpu8Pin = this.rounded(mobo, 0.1, 0.032, 0.032, -0.18, 0.245, 0.032, socketMat, 0.006, 2);
+    this.addPickable(this.cpu8Pin, 'cable');
+    // front panel pin block (bottom edge)
+    this.frontPanelPins = this.rounded(mobo, 0.09, 0.022, 0.03, -0.16, -0.255, 0.032,
+      this.mat(0x2f4a45, { roughness: 0.5 }), 0.004, 1);
+    this.addPickable(this.frontPanelPins, 'cable');
     // chipset heat sink
     this.rounded(mobo, 0.15, 0.12, 0.025, -0.16, -0.16, 0.03, this.mat(0xf0c78f, { roughness: 0.5, metalness: 0.15 }), 0.012, 2);
     const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.008, 0.004), new THREE.MeshBasicMaterial({ color: 0xfff1ce }));
@@ -900,6 +915,10 @@ export class Workbench3D {
       port.position.set(-0.16 + i * 0.037, -0.08, 0.116);
       group.add(port);
     }
+    // top-mounted PCIe power connector
+    this.gpuPowerPort = this.rounded(group, 0.07, 0.032, 0.03, 0.16, 0.02, 0.088,
+      this.mat(0x3f5a54, { roughness: 0.45 }), 0.006, 2);
+    this.addPickable(this.gpuPowerPort, 'cable');
     return group;
   }
 
@@ -921,10 +940,13 @@ export class Workbench3D {
     group.add(fan);
     this.psuFan = fan;
     const portMat = this.mat(0x5f7a74, { roughness: 0.4 });
+    this.psuPorts = [];
     for (let i = 0; i < 3; i += 1) {
       const port = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.012), portMat);
       port.position.set(-0.1 + i * 0.065, -0.015, 0.14);
       group.add(port);
+      this.psuPorts.push(port);
+      this.addPickable(port, 'cable');
     }
     const labelMat = this.makeTextSprite('COZY 550W', '#7d5a3f', '#fff2d9');
     labelMat.scale.set(0.16, 0.045, 1);
@@ -960,35 +982,69 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'cable');
-    const cableMat = this.mat(0xeee1c8, { roughness: 0.76 });
-    const accentMat = this.mat(0xf2a3bd, { roughness: 0.7 });
     const psu = INSTALL.psu;
-    const cable24 = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(psu.x + 0.1, psu.y + 0.07, psu.z + 0.09),
-      new THREE.Vector3(psu.x + 0.15, 1.13, psu.z + 0.16),
-      new THREE.Vector3(psu.x + 0.18, 1.28, psu.z - 0.18),
-      new THREE.Vector3(CASE_ORIGIN.x - 0.08, 1.33, CASE_ORIGIN.z - 0.36),
-      new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.35, CASE_ORIGIN.z - 0.35),
-      new THREE.Vector3(CASE_ORIGIN.x + 0.22, 1.36, CASE_ORIGIN.z - 0.28),
-    ], false, 'catmullrom', 0.35);
-    const tube1 = new THREE.Mesh(new THREE.TubeGeometry(cable24, 48, 0.012, 7, false), cableMat);
-    tube1.castShadow = true;
-    group.add(tube1);
-    const cableGpu = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(psu.x + 0.08, psu.y + 0.08, psu.z + 0.08),
-      new THREE.Vector3(psu.x + 0.13, 1.1, psu.z + 0.13),
-      new THREE.Vector3(CASE_ORIGIN.x + 0.1, 1.1, CASE_ORIGIN.z + 0.04),
-      new THREE.Vector3(CASE_ORIGIN.x + 0.08, 1.16, CASE_ORIGIN.z + 0.02),
-      new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.18, CASE_ORIGIN.z + 0.01),
-    ], false, 'catmullrom', 0.4);
-    const tube2 = new THREE.Mesh(new THREE.TubeGeometry(cableGpu, 36, 0.009, 6, false), accentMat);
-    tube2.castShadow = true;
-    group.add(tube2);
-    // PCIe connectors
-    for (let i = 0; i < 2; i += 1) {
-      const connector = this.rounded(group, 0.08, 0.035, 0.026, CASE_ORIGIN.x + 0.04 + i * 0.09, 1.19, CASE_ORIGIN.z + 0.015, this.mat(0x4d6862, { roughness: 0.5 }), 0.006, 2);
-      connector.castShadow = true;
-    }
+    const worldOf = (object) => {
+      const point = new THREE.Vector3();
+      object.updateWorldMatrix(true, false);
+      object.getWorldPosition(point);
+      return point;
+    };
+    const portWorld = (index) => new THREE.Vector3(
+      psu.x - 0.1 + index * 0.065,
+      psu.y - 0.015,
+      psu.z + 0.14,
+    );
+    const cableDefs = {
+      atx24: {
+        color: 0xeee1c8, radius: 0.012,
+        points: [
+          portWorld(0),
+          new THREE.Vector3(psu.x + 0.12, psu.y + 0.1, psu.z + 0.2),
+          worldOf(this.grommetRight),
+          new THREE.Vector3(MOBO.x + 0.245, MOBO.y + 0.02, MOBO.z + 0.032),
+        ],
+      },
+      cpu8: {
+        color: 0xe6d6b9, radius: 0.009,
+        points: [
+          portWorld(1),
+          new THREE.Vector3(psu.x + 0.02, psu.y + 0.18, psu.z + 0.13),
+          worldOf(this.grommetTop),
+          new THREE.Vector3(MOBO.x - 0.18, MOBO.y + 0.245, MOBO.z + 0.032),
+        ],
+      },
+      pcie8: {
+        color: 0xf2a3bd, radius: 0.009,
+        points: [
+          portWorld(2),
+          new THREE.Vector3(psu.x + 0.16, psu.y + 0.14, psu.z + 0.06),
+          worldOf(this.grommetBottom),
+          new THREE.Vector3(INSTALL.gpu.x + 0.16, INSTALL.gpu.y + 0.02, INSTALL.gpu.z + 0.088),
+        ],
+      },
+      front: {
+        color: 0xd8c3a2, radius: 0.008,
+        points: [
+          worldOf(this.powerButton),
+          new THREE.Vector3(CASE_ORIGIN.x + 0.34, CASE_ORIGIN.y + 0.55, CASE_ORIGIN.z + 0.36),
+          new THREE.Vector3(CASE_ORIGIN.x + 0.34, CASE_ORIGIN.y + 0.18, CASE_ORIGIN.z + 0.1),
+          new THREE.Vector3(MOBO.x - 0.16, MOBO.y - 0.255, MOBO.z + 0.032),
+        ],
+      },
+    };
+    this.cableGroups = {};
+    Object.entries(cableDefs).forEach(([key, def]) => {
+      const cable = new THREE.Group();
+      const curve = new THREE.CatmullRomCurve3(def.points, false, 'catmullrom', 0.35);
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 44, def.radius, 6, false),
+        this.mat(def.color, { roughness: 0.76 }),
+      );
+      tube.castShadow = true;
+      cable.add(tube);
+      group.add(cable);
+      this.cableGroups[key] = cable;
+    });
     return group;
   }
 
@@ -1149,7 +1205,7 @@ export class Workbench3D {
     this.applyHeader();
     this.renderTasks();
     this.updateUI();
-    this.updateMarker();
+    this.refreshStepVisual();
     this.clock.getDelta();
     audio.play('click');
   }
@@ -1190,7 +1246,10 @@ export class Workbench3D {
       { key: 'ram', tool: null, action: 'install-ram', label: 'Pasang 2× RAM', hint: 'Klik RAM di baki sampai clip mengunci.' },
       { key: 'gpu', tool: 'screw', action: 'install-gpu', label: 'Pasang kartu grafis', hint: 'Pilih Obeng, lalu klik GPU di baki.' },
       { key: 'psu', tool: 'screw', action: 'install-psu', label: 'Pasang PSU modular', hint: 'Pilih Obeng, lalu klik PSU di baki.' },
-      { key: 'cable', tool: 'cable', action: 'install-cable', label: 'Rutekan kabel lewat grommet', hint: 'Pilih Kabel, lalu klik grommet di dinding casing.' },
+      { key: 'cable', cable: 'atx24', tool: 'cable', action: 'install-cable', label: 'Kabel 24-Pin ATX', hint: '1/4 Kabel 24-Pin: Klik Port PSU → Grommet Kanan → Soket Motherboard.' },
+      { key: 'cable', cable: 'cpu8', tool: 'cable', action: 'install-cable', label: 'Kabel 8-Pin CPU', hint: '2/4 Kabel 8-Pin CPU: Klik Port PSU → Grommet Atas → Pojok Kiri Atas Motherboard.' },
+      { key: 'cable', cable: 'pcie8', tool: 'cable', action: 'install-cable', label: 'Kabel PCIe 8-Pin', hint: '3/4 Kabel PCIe: Klik Port PSU → Grommet Bawah → Port Atas GPU.' },
+      { key: 'cable', cable: 'front', tool: 'cable', action: 'install-cable', label: 'Kabel Front Panel', hint: '4/4 Front Panel: Klik Tombol Power Casing → Pin Bawah Motherboard.' },
       { key: 'post', tool: 'power', action: 'post', label: `POST + stress test 10 detik`, hint: 'Pilih Tes Daya, lalu POST Test dan Stress 10s.' },
     ];
   }
@@ -1221,7 +1280,8 @@ export class Workbench3D {
     part.psu.visible = true;
     part.psu.position.copy(TRAY.psu);
     part.psu.rotation.set(0, 0, 0);
-    part.cables.visible = false;
+    part.cables.visible = true;
+    Object.values(this.cableGroups || {}).forEach((cable) => { cable.visible = false; });
     part.looseCable.visible = false;
     part.dust.visible = false;
     this.pastePatch.visible = false;
@@ -1271,6 +1331,7 @@ export class Workbench3D {
     part.psu.position.copy(INSTALL.psu);
     part.psu.rotation.set(0, 0, 0);
     part.cables.visible = !types.has('cable');
+    Object.values(this.cableGroups || {}).forEach((cable) => { cable.visible = part.cables.visible; });
     part.looseCable.visible = types.has('cable');
     part.dust.visible = types.has('dust');
     if (part.dust.visible) {
@@ -1416,7 +1477,7 @@ export class Workbench3D {
       this.busy = false;
       this.stepIndex += 1;
       this.updateUI();
-      this.updateMarker();
+      this.refreshStepVisual();
       if (this.stepIndex >= this.steps.length - 1 && this.dom.result) {
         this.dom.result.textContent = 'Rakitan lengkap. Jalankan POST Test.';
       }
@@ -1494,18 +1555,19 @@ export class Workbench3D {
         audio.play('cable');
         this.parts.looseCable.visible = false;
         this.parts.cables.visible = true;
+        Object.values(this.cableGroups || {}).forEach((cable) => { cable.visible = true; });
         this.addTween(0.4, (t) => {
           this.parts.cables.scale.setScalar(0.98 + t * 0.02);
         }, done);
         break;
-      case 'install-cable':
+      case 'install-cable': {
         audio.play('cable');
         this.parts.cables.visible = true;
-        this.parts.cables.scale.setScalar(0.96);
-        this.addTween(0.45, (t) => {
-          this.parts.cables.scale.setScalar(0.96 + t * 0.04);
-        }, done);
+        const cable = this.cableGroups?.[step.cable];
+        if (cable) cable.visible = true;
+        this.addTween(0.3, () => {}, done);
         break;
+      }
       case 'fix-psu':
         audio.play('spark');
         this.psuLed.material.color.set(0x69d7ba);
@@ -1572,7 +1634,7 @@ export class Workbench3D {
       this.stepIndex = this.steps.length;
       this.benchPercent = 100;
       this.updateUI();
-      this.updateMarker();
+      this.refreshStepVisual();
       this.showToast('Servis selesai! PC siap kembali ke booth.', 'good');
       this.callbacks.onComplete?.({
         mode: 'repair',
@@ -1583,7 +1645,7 @@ export class Workbench3D {
     }
     this.showToast('POST sukses. Sekarang jalankan stress test 10 detik!', 'good');
     this.updateUI();
-    this.updateMarker();
+    this.refreshStepVisual();
   }
 
   runBenchmark() {
@@ -1608,7 +1670,7 @@ export class Workbench3D {
     this.setFanSpeed(2.8);
     this.setScreen('success', 'STRESS TEST 100%\nSuhu stabil 61°C\nFPS 144 rata-rata\n\nRakitan lulus!');
     this.updateUI();
-    this.updateMarker();
+    this.refreshStepVisual();
     this.showToast('Stress test selesai. Pesanan lulus!', 'good');
     audio.play('post');
     const quality = clampNum(1 - this.mistakes * 0.02, 0.7, 1);
@@ -1637,69 +1699,175 @@ export class Workbench3D {
     }, 2600);
   }
 
-  ensureMarker() {
-    if (this.marker || this.disposed) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    ctx.translate(128, 128);
-    ctx.strokeStyle = '#ffb75f';
-    ctx.lineWidth = 13;
-    ctx.setLineDash([24, 15]);
-    ctx.beginPath(); ctx.arc(0, 0, 88, 0, Math.PI * 2); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.strokeStyle = 'rgba(255,255,255,.9)';
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(0, 0, 99, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#ffd085';
-    ctx.beginPath(); ctx.arc(0, -105, 7, 0, Math.PI * 2); ctx.fill();
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false });
-    const marker = new THREE.Sprite(material);
-    marker.scale.set(0.26, 0.26, 1);
-    marker.renderOrder = 20;
-    this.scene.add(marker);
-    this.marker = marker;
+  /* ---------------- step highlight, badge, cable guide ---------------- */
+  worldPoint(object) {
+    const point = new THREE.Vector3();
+    object.updateWorldMatrix(true, false);
+    object.getWorldPosition(point);
+    return point;
   }
 
-  currentTarget() {
+  stepVisual(step) {
+    const p = this.parts;
+    const make = (badge, meshes, anchor = meshes.find(Boolean)) => ({
+      badge,
+      meshes: meshes.filter((mesh) => mesh && mesh.visible !== false),
+      anchor,
+    });
+    switch (step.action) {
+      case 'install-cpu':
+        return make('Soket CPU Motherboard', [p.cpu, this.socketPlate, this.socketInner], this.socketPlate);
+      case 'paste-new':
+      case 'fix-paste':
+        return make('Permukaan CPU & Soket', [p.cpu, this.pastePatch], p.cpu);
+      case 'install-cooler':
+        return make('Bracket & Soket Cooler', [p.cooler, this.socketPlate], p.cooler);
+      case 'install-ram':
+      case 'fix-ram':
+        return make('Slot RAM Motherboard', [p.ram, ...(this.ramSlotMeshes || [])], p.ram);
+      case 'install-gpu':
+        return make('Slot PCIe x16', [p.gpu, this.pcieSlot], p.gpu);
+      case 'install-psu':
+      case 'fix-psu':
+        return make('Bracket & Port PSU', [p.psu, ...(this.psuPorts || [])], p.psu);
+      case 'fix-dust':
+        return make('Kipas Heatsink Berdebu', [p.cooler, p.dust], p.cooler);
+      case 'fix-cable':
+        return make('Port PSU & Kabel Longgar', [p.looseCable, this.psuPorts?.[0]], p.looseCable);
+      case 'install-cable':
+        return this.cableVisual(step.cable);
+      default:
+        return null;
+    }
+  }
+
+  cableVisual(kind) {
+    const configs = {
+      atx24: {
+        badge: 'Soket 24-Pin Motherboard',
+        source: this.psuPorts?.[0], grommet: this.grommetRight, dest: this.mobo24Pin,
+      },
+      cpu8: {
+        badge: 'Header 8-Pin CPU',
+        source: this.psuPorts?.[1], grommet: this.grommetTop, dest: this.cpu8Pin,
+      },
+      pcie8: {
+        badge: 'Port Power GPU',
+        source: this.psuPorts?.[2], grommet: this.grommetBottom, dest: this.gpuPowerPort,
+      },
+      front: {
+        badge: 'Pin Front Panel Motherboard',
+        source: this.powerButton, grommet: null, dest: this.frontPanelPins,
+      },
+    };
+    const config = configs[kind];
+    if (!config) return null;
+    const meshes = [config.source, config.grommet, config.dest].filter(Boolean);
+    if (!meshes.length) return null;
+    return {
+      badge: config.badge,
+      meshes,
+      anchor: config.dest || config.source,
+      route: meshes.map((mesh) => this.worldPoint(mesh)),
+    };
+  }
+
+  applyStepHighlight(meshes = []) {
+    const seen = new Set();
+    meshes.forEach((root) => {
+      root?.traverse?.((child) => {
+        if (!child.isMesh) return;
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        materials.forEach((material) => {
+          if (!material?.emissive || seen.has(material)) return;
+          seen.add(material);
+          this.stepHighlight.push({
+            material,
+            emissive: material.emissive.getHex(),
+            intensity: material.emissiveIntensity ?? 1,
+          });
+          material.emissive.setHex(0xff9d3c);
+          material.emissiveIntensity = 0.9;
+        });
+      });
+    });
+    this.highlightMaterials = seen;
+  }
+
+  clearStepHighlight() {
+    this.stepHighlight.forEach(({ material, emissive, intensity }) => {
+      material.emissive.setHex(emissive);
+      material.emissiveIntensity = intensity;
+    });
+    this.stepHighlight = [];
+    this.highlightMaterials = new Set();
+    this.badgeAnchor = null;
+    if (this.dom.stepBadge) {
+      this.dom.stepBadge.hidden = true;
+      this.dom.stepBadge.style.opacity = '0';
+    }
+    if (this.guideLine) this.guideLine.visible = false;
+  }
+
+  refreshStepVisual() {
+    this.clearStepHighlight();
     const step = this.steps[this.stepIndex];
-    if (!step) return null;
-    const key = step.key;
-    if (key === 'dust') return this.parts.dust;
-    if (key === 'cpu') return this.parts.cpu;
-    if (key === 'cooler') return this.parts.cooler;
-    if (key === 'ram') return this.parts.ram;
-    if (key === 'gpu') return this.parts.gpu;
-    if (key === 'psu') return this.parts.psu;
-    if (key === 'cable') {
-      if (this.mode === 'repair' && this.faultTypes.has('cable')) return this.parts.looseCable;
-      return this.cableTargetGroup;
+    if (!step || this.completed || step.action === 'post') return;
+    const visual = this.stepVisual(step);
+    if (!visual) return;
+    this.applyStepHighlight(visual.meshes);
+    this.badgeAnchor = visual.anchor;
+    const badge = this.dom.stepBadge;
+    if (badge) {
+      badge.textContent = visual.badge;
+      badge.hidden = false;
+      badge.style.opacity = '1';
     }
-    return null;
+    if (visual.route) this.showCableGuide(visual.route);
+    this.updateStepBadge();
   }
 
-  updateMarker() {
-    if (this.completed || this.steps[this.stepIndex]?.action === 'post') {
-      if (this.marker) this.marker.visible = false;
-      return;
+  showCableGuide(points) {
+    if (!this.root || !points || points.length < 2) return;
+    if (!this.guideLine) {
+      const material = new THREE.LineDashedMaterial({
+        color: 0xffb45e,
+        dashSize: 0.03,
+        gapSize: 0.022,
+        transparent: true,
+        opacity: 0.85,
+        depthTest: false,
+      });
+      const line = new THREE.Line(new THREE.BufferGeometry(), material);
+      line.renderOrder = 30;
+      line.frustumCulled = false;
+      this.root.add(line);
+      this.guideLine = line;
     }
-    const target = this.currentTarget();
-    if (!target || !target.visible) {
-      if (this.marker) this.marker.visible = false;
-      return;
-    }
-    this.ensureMarker();
-    if (!this.marker) return;
-    const box = new THREE.Box3().setFromObject(target);
+    this.guideLine.geometry.dispose();
+    this.guideLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    this.guideLine.computeLineDistances();
+    this.guideLine.visible = true;
+  }
+
+  updateStepBadge() {
+    const badge = this.dom.stepBadge;
+    if (!badge || badge.hidden || !this.badgeAnchor || !this.camera) return;
+    const box = new THREE.Box3().setFromObject(this.badgeAnchor);
     if (box.isEmpty()) return;
-    const center = box.getCenter(new THREE.Vector3());
-    this.marker.position.copy(center);
-    this.marker.position.y = box.max.y + 0.09;
-    this.marker.visible = true;
-    this.marker.userData.target = target;
+    const point = box.getCenter(new THREE.Vector3());
+    point.y = box.max.y + 0.03;
+    const projected = point.project(this.camera);
+    if (projected.z > 1 || projected.z < -1) {
+      badge.style.opacity = '0';
+      return;
+    }
+    const rect = this.container.getBoundingClientRect();
+    const x = (projected.x * 0.5 + 0.5) * rect.width;
+    const y = (-projected.y * 0.5 + 0.5) * rect.height;
+    badge.style.left = `${Math.round(clampNum(x, 78, rect.width - 78))}px`;
+    badge.style.top = `${Math.round(Math.max(42, y))}px`;
+    badge.style.opacity = '1';
   }
 
   /* ---------------- input, loop, disposal ---------------- */
@@ -1843,10 +2011,16 @@ export class Workbench3D {
     }
     if (this.plant) this.plant.rotation.y = Math.sin(now * 0.5) * 0.03;
 
-    if (this.marker?.visible) {
-      const pulse = 1 + Math.sin(now * 5) * 0.08;
-      this.marker.scale.set(0.26 * pulse, 0.26 * pulse, 1);
+    if (this.stepHighlight.length) {
+      const pulse = 0.62 + Math.sin(now * 4.6) * 0.32;
+      this.stepHighlight.forEach(({ material }) => {
+        material.emissiveIntensity = pulse;
+      });
     }
+    if (this.guideLine?.visible) {
+      this.guideLine.material.opacity = 0.5 + Math.abs(Math.sin(now * 2.4)) * 0.45;
+    }
+    this.updateStepBadge();
 
     if (this.testingPost && this.postClock > 0) {
       this.postClock -= dt;
@@ -1963,7 +2137,10 @@ export class Workbench3D {
     this.camera = null;
     this.renderer = null;
     this.canvas = null;
-    this.marker = null;
+    this.guideLine = null;
+    this.stepHighlight = [];
+    this.highlightMaterials = new Set();
+    this.badgeAnchor = null;
     this.parts = null;
     if (this.container) this.container.replaceChildren();
   }
