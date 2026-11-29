@@ -62,7 +62,7 @@
       <div class="stat stat-cash" title="Uang tunai">
         <span class="stat-ico" aria-hidden="true">💰</span>
         <span class="stat-label">Kas</span>
-        <strong id="hud-cash">Rp 3.500.000</strong>
+        <strong id="hud-cash">Rp 15.000.000</strong>
       </div>
       <div class="stat" title="Reputasi">
         <span class="stat-ico" aria-hidden="true">⭐</span>
@@ -86,6 +86,8 @@
       <button id="btn-open-workbench" class="btn btn-chip" type="button">🔧 Meja Rakit</button>
       <button id="btn-shop" class="btn btn-chip" type="button">🛍️ Toko</button>
       <button id="btn-furniture" class="btn btn-chip" type="button">🪑 Furnitur &amp; Ruko</button>
+      <button id="btn-manage" class="btn btn-chip" type="button">⚙️ Atur Warnet</button>
+      <button id="btn-staff" class="btn btn-chip" type="button">🧑‍💼 Karyawan</button>
       <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
       <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
     </nav>
@@ -218,15 +220,78 @@
     </div>
   </div>
 
+  <div id="manage-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="manage-title">
+    <div class="modal-card manage-card">
+      <button id="btn-manage-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup atur warnet">✕</button>
+      <h2 id="manage-title">⚙️ Atur Warnet</h2>
+      <p class="modal-sub">Ganti nama, tentukan harga sendiri, dan atur bilik sesukamu. Harga murah menarik pelanggan; harga terlalu mahal membuat mereka kabur.</p>
+
+      <section class="manage-section">
+        <h3>🏪 Identitas</h3>
+        <label class="field-label" for="manage-name">Nama Warnet</label>
+        <input id="manage-name" class="text-input" type="text" maxlength="18" autocomplete="off" placeholder="Warnet Cozy" />
+        <p class="manage-hint">Nama ini langsung muncul di papan menyala dinding warnet.</p>
+      </section>
+
+      <section class="manage-section">
+        <div class="manage-head">
+          <h3>💸 Harga Sendiri</h3>
+          <span id="manage-demand" class="pill cyan">Permintaan 1.00×</span>
+        </div>
+        <div class="price-grid">
+          <label class="price-row" for="price-reguler">
+            <span>🖥️ PC Reguler <output id="out-price-reguler">Rp 8.000/jam</output></span>
+            <input id="price-reguler" data-price="reguler" type="range" min="3000" max="25000" step="500" value="8000" />
+          </label>
+          <label class="price-row" for="price-vip">
+            <span>👑 PC VIP <output id="out-price-vip">Rp 12.000/jam</output></span>
+            <input id="price-vip" data-price="vip" type="range" min="5000" max="40000" step="500" value="12000" />
+          </label>
+          <label class="price-row" for="price-mie">
+            <span>🍜 Mie Instan <output id="out-price-mie">Rp 1.500/porsi</output></span>
+            <input id="price-mie" data-price="mie" type="range" min="1000" max="10000" step="500" value="1500" />
+          </label>
+          <label class="price-row" for="price-teh">
+            <span>🧋 Es Teh <output id="out-price-teh">Rp 800/gelas</output></span>
+            <input id="price-teh" data-price="teh" type="range" min="500" max="8000" step="500" value="800" />
+          </label>
+        </div>
+        <p class="manage-hint">Bilik dengan Rig Custom boleh lebih mahal tanpa menurunkan permintaan.</p>
+      </section>
+
+      <section class="manage-section">
+        <h3>🪑 Bilik &amp; Rig</h3>
+        <div id="manage-booths" class="manage-booths"></div>
+      </section>
+
+      <section class="manage-section">
+        <h3>🖼️ Dekorasi</h3>
+        <div id="manage-decor" class="decor-grid"></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="staff-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="staff-title">
+    <div class="modal-card staff-card">
+      <button id="btn-staff-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup karyawan">✕</button>
+      <h2 id="staff-title">🧑‍💼 Karyawan</h2>
+      <p class="modal-sub">Rekrut karyawan untuk otomatisasi ringan. Gaji dipotong otomatis setiap hari.</p>
+      <div id="staff-grid" class="staff-grid"></div>
+      <p id="staff-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
   <div id="help-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
     <div class="modal-card help-card">
       <button id="btn-help-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup bantuan">✕</button>
       <h2 id="help-title">❔ Cara Main</h2>
       <div class="help-grid">
-        <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 3.500.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
+        <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 15.000.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
         <article><h3>🪑 Furnitur &amp; Ruko</h3><p>Bilik Reguler dan VIP masing-masing butuh meja &amp; kursi dulu sebelum PC dipasang. Router Wi-Fi wajib agar pelanggan online datang. Rak mie &amp; kulkas membuka pesanan, dekorasi menaikkan kenyamanan.</p></article>
+        <article><h3>⚙️ Atur Warnet</h3><p>Ganti nama warnet, pasang harga PC dan menu sesukamu, tukar tier bilik, pindahkan Rig Custom, serta sembunyikan dekorasi. Harga terlalu mahal menurunkan jumlah pelanggan dan kebahagiaan.</p></article>
+        <article><h3>🧑‍💼 Karyawan</h3><p>Kasir &amp; Pelayan otomatis mengantar pesanan dan menambah kesabaran pelanggan. Teknisi Junior hanya menangani Wi-Fi putus, kabel LAN longgar, dan debu. Kerusakan besar serta pesanan rakit tetap manual.</p></article>
         <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
-        <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Gunakan save v2 baru; save lama dari versi pre-built diabaikan.</p></article>
+        <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>
       <button id="btn-reset" class="btn btn-danger" type="button">Mulai Ulang Warnet</button>
     </div>

@@ -1,7 +1,26 @@
 /* Game economy, warnet stations, furniture, inventory, customer jobs, persistence. */
-const SAVE_KEY = 'warnet_sim_save_v2';
-const SAVE_VERSION = 2;
+const SAVE_KEY = 'warnet_sim_save_v3';
+const SAVE_VERSION = 3;
 const ROOM_UPGRADE_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs', 'snack', 'ups'];
+const DECOR_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'];
+
+export const BASE_PRICES = {
+  reguler: 8000,
+  vip: 12000,
+  mie: 1500,
+  teh: 800,
+};
+
+export const STAFF_TYPES = [
+  {
+    id: 'operator', emoji: '🧑‍💼', name: 'Kasir & Pelayan', fee: 450000, wage: 60000,
+    desc: 'Otomatis mengantar Mie Instan dan Es Teh. Pelanggan jadi lebih sabar menunggu.',
+  },
+  {
+    id: 'technician', emoji: '🧑‍🔧', name: 'Teknisi Junior', fee: 600000, wage: 80000,
+    desc: 'Otomatis reboot Wi-Fi putus, colok kabel LAN longgar, dan bersihkan debu ringan.',
+  },
+];
 
 export const CUSTOMER_NAMES = [
   'Budi', 'Siti', 'Raka', 'Nabila', 'Joko', 'Ayu', 'Dimas', 'Putri',
@@ -18,12 +37,12 @@ const CUSTOMER_LOOKS = [
 ];
 
 export const FAULT_TYPES = {
-  dust: { label: 'Kipas berdebu', icon: '🌫️', fee: 650 },
-  paste: { label: 'Pasta kering', icon: '🥵', fee: 750 },
-  cable: { label: 'Kabel LAN longgar', icon: '🔌', fee: 500 },
-  psu: { label: 'PSU bermasalah', icon: '⚡', fee: 1100 },
-  ram: { label: 'RAM bermasalah', icon: '🧠', fee: 850 },
-  bsod: { label: 'Blue screen!', icon: '💙', fee: 950 },
+  dust: { label: 'Kipas berdebu', icon: '🌫️', fee: 880 },
+  paste: { label: 'Pasta kering', icon: '🥵', fee: 1010 },
+  cable: { label: 'Kabel LAN longgar', icon: '🔌', fee: 680 },
+  psu: { label: 'PSU bermasalah', icon: '⚡', fee: 1490 },
+  ram: { label: 'RAM bermasalah', icon: '🧠', fee: 1150 },
+  bsod: { label: 'Blue screen!', icon: '💙', fee: 1280 },
 };
 
 /* Per-room furniture. Each id is also the upgrade flag used by the 2D renderer. */
@@ -129,22 +148,22 @@ export const SHOP_ITEMS = [
 const BUILD_TEMPLATES = [
   {
     id: 'order_1', customer: 'Pak Hendra', emoji: '🧔', title: 'PC Editing Hemat',
-    target: 'Rig Editing', budget: 6.5, payout: 4200, rep: 0.22,
+    target: 'Rig Editing', budget: 6.5, payout: 5670, rep: 0.22,
     note: 'Butuh PC stabil untuk edit video ringan. Rapi kabelnya, ya!',
   },
   {
     id: 'order_2', customer: 'Kak Nadia', emoji: '👩', title: 'PC Gaming RGB',
-    target: 'Rig Gaming', budget: 11, payout: 6400, rep: 0.3,
+    target: 'Rig Gaming', budget: 11, payout: 8640, rep: 0.3,
     note: 'Pengen RGB pastel dan performa kencang buat main game cozy.',
   },
   {
     id: 'order_3', customer: 'Bang Fikri', emoji: '🧑', title: 'PC Warnet Tangguh',
-    target: 'Rig Warnet', budget: 8, payout: 5100, rep: 0.26,
+    target: 'Rig Warnet', budget: 8, payout: 6885, rep: 0.26,
     note: 'PC buat warnet, harus adem, awet, dan gampang diservis.',
   },
   {
     id: 'order_4', customer: 'Bu Ratna', emoji: '👩‍🦱', title: 'PC Kasir Toko',
-    target: 'Rig Kantor', budget: 5, payout: 3300, rep: 0.18,
+    target: 'Rig Kantor', budget: 5, payout: 4455, rep: 0.18,
     note: 'Yang penting nyala, cepat, dan kabelnya nggak semrawut.',
   },
 ];
@@ -170,13 +189,17 @@ function makeStations() {
 export function defaultState() {
   return {
     version: SAVE_VERSION,
-    cash: 3500000,
+    cash: 15000000,
     reputation: 3,
     day: 1,
     customersServed: 0,
     totalEarned: 0,
     repairsDone: 0,
     buildsDone: 0,
+    warnetName: 'Warnet Cozy',
+    pricing: { ...BASE_PRICES },
+    staff: { operator: false, technician: false },
+    decorOff: {},
     stations: makeStations(),
     router: { owned: false, online: false, drops: 0 },
     upgrades: Object.fromEntries(ROOM_UPGRADE_KEYS.map((key) => [key, false])),
@@ -211,6 +234,11 @@ function loadGame() {
     merged.router = { ...fresh.router, ...(parsed.router || {}) };
     merged.upgrades = { ...fresh.upgrades, ...(parsed.upgrades || {}) };
     merged.inventory = { ...fresh.inventory, ...(parsed.inventory || {}) };
+    merged.pricing = { ...fresh.pricing, ...(parsed.pricing || {}) };
+    merged.staff = { ...fresh.staff, ...(parsed.staff || {}) };
+    merged.decorOff = { ...fresh.decorOff, ...(parsed.decorOff || {}) };
+    merged.warnetName = typeof parsed.warnetName === 'string' && parsed.warnetName.trim()
+      ? parsed.warnetName.trim().slice(0, 18) : fresh.warnetName;
     merged.stations = fresh.stations.map((station) => {
       const saved = Array.isArray(parsed.stations)
         ? parsed.stations.find((entry) => entry.id === station.id)
@@ -289,13 +317,45 @@ export function stationIsActive(station) {
 }
 
 export function hourlyRate(station) {
-  const base = station.rate || (station.tier === 'vip' ? 12000 : 8000);
-  if (!station.customRig) return base;
-  return Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
+  const tier = station.tier === 'vip' ? 'vip' : 'reguler';
+  const configured = Number(state.pricing?.[tier]) || BASE_PRICES[tier];
+  let base = configured + (station.caseFan ? 350 : 0);
+  if (station.customRig) base = Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
+  return base;
+}
+
+export function decorVisible(key) {
+  return Boolean(state.upgrades[key]) && !state.decorOff?.[key];
+}
+
+/* 1 = fair price for the hardware, below 1 = overpriced. */
+export function priceFairness(station) {
+  const tier = station.tier === 'vip' ? 'vip' : 'reguler';
+  const fairCeiling = station.customRig ? (station.tier === 'vip' ? 2 : 1.25) : 1;
+  const ratio = hourlyRate(station) / (BASE_PRICES[tier] * fairCeiling);
+  return clampNumber(1.2 - Math.max(0, ratio - 1) * 0.45, 0.25, 1.2);
+}
+
+/* Customer traffic multiplier: cheap booths pull more people, overpriced booths scare them off. */
+export function demandFactor() {
+  const active = state.stations.filter(stationIsActive);
+  if (!active.length) return 1;
+  const score = active.reduce((sum, station) => {
+    const tier = station.tier === 'vip' ? 'vip' : 'reguler';
+    const fairCeiling = station.customRig ? (station.tier === 'vip' ? 2 : 1.25) : 1;
+    const ratio = hourlyRate(station) / (BASE_PRICES[tier] * fairCeiling);
+    return sum + clampNumber(1.6 - ratio * 0.6, 0.25, 1.5);
+  }, 0) / active.length;
+  const rigBonus = active.some((station) => station.customRig) ? 1.08 : 1;
+  return clampNumber(score * rigBonus, 0.25, 1.6);
+}
+
+function clampNumber(value, min, max) {
+  return Math.max(min, Math.min(max, value));
 }
 
 export function comfortRating() {
-  const score = ['ac', 'fan', 'rug', 'poster', 'neon'].filter((key) => state.upgrades[key]).length;
+  const score = ['ac', 'fan', 'rug', 'poster', 'neon'].filter(decorVisible).length;
   return 1 + score * 0.35;
 }
 
@@ -306,7 +366,7 @@ export function stationHasFreeBooth() {
 export function makeCustomer() {
   const looks = CUSTOMER_LOOKS[Math.floor(Math.random() * CUSTOMER_LOOKS.length)];
   const name = CUSTOMER_NAMES[Math.floor(Math.random() * CUSTOMER_NAMES.length)];
-  const chairBonus = state.upgrades.chairs ? 22 : 0;
+  const chairBonus = decorVisible('chairs') ? 22 : 0;
   const duration = 75 + Math.floor(Math.random() * 85) + chairBonus;
   return {
     name,
@@ -445,10 +505,78 @@ export function installCaseFan(stationId) {
   if (!station || !station.hasPC || station.caseFan || (state.inventory.caseFan || 0) <= 0) return false;
   state.inventory.caseFan -= 1;
   station.caseFan = true;
-  station.rate = (station.rate || (station.tier === 'vip' ? 12000 : 8000)) + 350;
   station.condition = Math.min(100, station.condition + 25);
   saveGame();
   return true;
+}
+
+export function setStationTier(stationId, tier) {
+  const station = state.stations.find((s) => s.id === stationId);
+  if (!station || !station.owned) return { ok: false, message: 'Beli meja & kursi bilik dulu.' };
+  const nextTier = tier === 'vip' ? 'vip' : 'standard';
+  if (station.tier === nextTier) return { ok: false, message: 'Bilik sudah bertipe itu.' };
+  station.tier = nextTier;
+  station.name = `Bilik ${nextTier === 'vip' ? 'VIP' : 'Reguler'} ${station.slot}`;
+  saveGame();
+  return { ok: true, message: `${station.name} siap dipakai.` };
+}
+
+export function toggleStationRig(stationId) {
+  const station = state.stations.find((s) => s.id === stationId);
+  if (!station || !station.hasPC) return { ok: false, message: 'Pasang PC dulu di bilik ini.' };
+  if (station.customRig) {
+    station.customRig = false;
+    state.inventory.customRig = (state.inventory.customRig || 0) + 1;
+    saveGame();
+    return { ok: true, message: `Rig custom ${station.name} dilepas ke stok.` };
+  }
+  if ((state.inventory.customRig || 0) > 0) {
+    state.inventory.customRig -= 1;
+  } else {
+    const donor = state.stations.find((s) => s.id !== station.id && s.customRig);
+    if (!donor) return { ok: false, message: 'Belum punya Rig Custom. Beli dulu di Toko.' };
+    donor.customRig = false;
+  }
+  station.customRig = true;
+  station.condition = Math.min(100, station.condition + 10);
+  saveGame();
+  return { ok: true, message: `${station.name} kini memakai Rig Custom.` };
+}
+
+export function toggleDecor(key) {
+  if (!DECOR_KEYS.includes(key) || !state.upgrades[key]) {
+    return { ok: false, message: 'Beli dekorasi ini dulu di Toko Furnitur.' };
+  }
+  state.decorOff = state.decorOff || {};
+  state.decorOff[key] = !state.decorOff[key];
+  saveGame();
+  return {
+    ok: true,
+    message: state.decorOff[key] ? 'Dekorasi disembunyikan.' : 'Dekorasi ditampilkan lagi.',
+  };
+}
+
+export function dailyWages() {
+  return STAFF_TYPES.reduce((sum, type) => (state.staff[type.id] ? sum + type.wage : sum), 0);
+}
+
+export function hireStaff(staffId) {
+  const type = STAFF_TYPES.find((entry) => entry.id === staffId);
+  if (!type) return { ok: false, message: 'Karyawan tidak ditemukan.' };
+  if (state.staff[staffId]) return { ok: false, message: `${type.name} sudah bekerja di sini.` };
+  if (state.cash < type.fee) return { ok: false, message: 'Uang belum cukup untuk biaya rekrut.' };
+  spendCash(type.fee);
+  state.staff[staffId] = true;
+  saveGame();
+  return { ok: true, message: `${type.name} resmi bergabung. Gaji ${formatRupiah(type.wage)}/hari.` };
+}
+
+export function fireStaff(staffId) {
+  const type = STAFF_TYPES.find((entry) => entry.id === staffId);
+  if (!type || !state.staff[staffId]) return { ok: false, message: 'Karyawan ini belum bekerja.' };
+  state.staff[staffId] = false;
+  saveGame();
+  return { ok: true, message: `${type.name} berhenti bekerja.` };
 }
 
 export function buyShopItem(itemId) {
@@ -513,7 +641,10 @@ export function cancelActiveOrder() {
 export function settleCustomer(station, satisfaction) {
   const customer = station.customer;
   if (!customer) return 0;
-  const tip = satisfaction > 80 ? Math.round(station.income * 0.12) : 0;
+  const tipRate = station.customRig ? 0.18 : 0.12;
+  const tip = satisfaction > 80
+    ? Math.round(station.income * tipRate * priceFairness(station))
+    : 0;
   const bonus = tip + (customer.orderServed ? 120 : 0);
   addCash(bonus);
   leaveStation(station, satisfaction > 30 ? 'happy' : 'sad');
@@ -523,6 +654,10 @@ export function settleCustomer(station, satisfaction) {
 
 export function nextDay() {
   state.day += 1;
-  addCash(state.reputation >= 4 ? 900 : 450);
+  const bonus = state.reputation >= 4 ? 900 : 450;
+  addCash(bonus);
+  const wages = dailyWages();
+  if (wages > 0) state.cash = Math.max(0, state.cash - wages);
   saveGame();
+  return { bonus, wages };
 }

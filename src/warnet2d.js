@@ -2,6 +2,7 @@
 import {
   state, addCash, formatRupiah, hourlyRate, makeCustomer, seatCustomer,
   settleCustomer, rollFault, saveGame, stationIsActive, comfortRating,
+  demandFactor, priceFairness, decorVisible, BASE_PRICES,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -23,6 +24,10 @@ const BOOTH_LAYOUT = {
 const CASHIER = { x: 1.55, y: 6.7 };
 const SNACK = { x: 4.8, y: 7.0 };
 const ENTRANCE = { x: 10.2, y: 0.3 };
+const STAFF_HOME = {
+  operator: { x: 1.15, y: 7.25 },
+  technician: { x: 9.55, y: 6.15 },
+};
 
 const iso = (x, y, z = 0) => ({
   x: ORIGIN_X + (x - y) * (TILE_W / 2),
@@ -83,6 +88,10 @@ export class Warnet2D {
       speed: rand(0.3, 1),
     }));
     this.state = state;
+    this.staffActors = {
+      operator: this.makeStaffActor('operator'),
+      technician: this.makeStaffActor('technician'),
+    };
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerLeave = this.onPointerLeave.bind(this);
@@ -109,6 +118,22 @@ export class Warnet2D {
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     window.removeEventListener('resize', this.resize);
     if (this.resizeObserver) this.resizeObserver.disconnect();
+  }
+
+  makeStaffActor(role) {
+    const home = STAFF_HOME[role];
+    return {
+      role,
+      x: home.x,
+      y: home.y,
+      home: { ...home },
+      phase: 'idle',
+      progress: 0,
+      task: null,
+      bubble: '',
+      bubbleTimer: 0,
+      workTimer: 0,
+    };
   }
 
   resize() {
@@ -143,6 +168,7 @@ export class Warnet2D {
     this.updateSpawn(step);
     this.updateChaos(step);
     this.updateRouter(step);
+    this.updateStaff(step);
     this.updateParticles(step);
 
     if (this.soundTimer <= 0) {
@@ -175,6 +201,8 @@ export class Warnet2D {
 
       const hasFault = station.faults.length > 0;
       const online = state.router.online;
+      const fair = priceFairness(station);
+      const cozy = decorVisible('ac');
       customer.elapsed += dt;
       station.minutes = Math.min(999, station.minutes + dt);
 
@@ -194,32 +222,44 @@ export class Warnet2D {
       }
 
       if (hasFault) {
-        customer.happiness = Math.max(0, customer.happiness - dt * (state.upgrades.ac ? 0.65 : 1.05) * decay);
+        customer.happiness = Math.max(0, customer.happiness - dt * (cozy ? 0.65 : 1.05) * decay);
       } else if (!online) {
         customer.happiness = Math.max(0, customer.happiness - dt * 0.45 * decay);
       } else if (customer.order) {
         customer.happiness = Math.max(0, customer.happiness - dt * 0.16 * decay);
       } else {
-        customer.happiness = Math.min(100, customer.happiness + dt * (state.upgrades.ac ? 0.22 : 0.08) * comfort);
+        customer.happiness = Math.min(100, customer.happiness + dt * (cozy ? 0.22 : 0.08) * comfort * fair);
+      }
+      if (online && fair < 0.75) {
+        customer.happiness = Math.max(0, customer.happiness - dt * 0.35 * (0.75 - fair) / decay);
       }
 
       customer.orderTimer = (customer.orderTimer || 0) - dt;
       if (!customer.order && customer.orderTimer <= 0 && online && !hasFault && state.upgrades.snack) {
-        const isMie = Math.random() < 0.56;
-        customer.order = {
-          kind: isMie ? 'mie' : 'teh',
-          label: isMie ? 'Mie Instan' : 'Es Teh',
-          icon: isMie ? '🍜' : '🧋',
-          reward: Math.round(rand(340, 620) * (station.tier === 'vip' ? 1.3 : 1)),
-          patience: rand(24, 38),
-          maxPatience: 38,
-        };
-        audio.play('order');
-        this.addFeed(`${customer.name} pesan ${customer.order.label} ${customer.order.icon}`, 'warn');
+        const kind = Math.random() < 0.56 ? 'mie' : 'teh';
+        const base = BASE_PRICES[kind];
+        const price = Math.max(250, Number(state.pricing?.[kind]) || base);
+        const ratio = price / base;
+        const orderChance = clamp(1.35 - Math.max(0, ratio - 1) * 0.55, 0.15, 1.35);
+        if (Math.random() <= orderChance) {
+          const patience = rand(24, 38) * clamp(1.25 - Math.max(0, ratio - 1) * 0.3, 0.45, 1.25);
+          customer.order = {
+            kind,
+            label: kind === 'mie' ? 'Mie Instan' : 'Es Teh',
+            icon: kind === 'mie' ? '🍜' : '🧋',
+            reward: Math.round(price),
+            patience,
+            maxPatience: patience,
+          };
+          audio.play('order');
+          this.addFeed(`${customer.name} pesan ${customer.order.label} ${customer.order.icon}`, 'warn');
+        } else {
+          customer.orderTimer = rand(16, 30);
+        }
       }
 
       if (customer.order) {
-        customer.order.patience -= dt;
+        customer.order.patience -= dt * (state.staff?.operator ? 0.6 : 1);
         if (customer.order.patience <= 0) {
           customer.happiness = Math.max(0, customer.happiness - 16);
           this.addFeed(`${customer.name} batal pesan. Laper, nih…`, 'bad');
@@ -264,7 +304,7 @@ export class Warnet2D {
       return;
     }
     const customers = active.filter((s) => s.customer).length;
-    const maxCrowd = 5 + (state.upgrades.neon ? 1 : 0);
+    const maxCrowd = 5 + (decorVisible('neon') ? 1 : 0);
     if (customers >= maxCrowd) {
       this.spawnTimer = rand(5, 8);
       return;
@@ -275,8 +315,9 @@ export class Warnet2D {
     customer.orderTimer = rand(9, 24) * (state.upgrades.snack ? 0.8 : 1);
     seatCustomer(station, customer);
     this.addFeed(`${customer.name} masuk, duduk di ${station.name}`, 'good');
-    const speedBoost = state.upgrades.neon ? 0.8 : 1;
-    this.spawnTimer = rand(10, 18) * speedBoost / clamp(state.reputation / 3, 0.7, 1.3);
+    const speedBoost = decorVisible('neon') ? 0.8 : 1;
+    const demand = demandFactor();
+    this.spawnTimer = rand(10, 18) * speedBoost / clamp(state.reputation / 3, 0.7, 1.3) / demand;
   }
 
   updateChaos(dt) {
@@ -298,7 +339,7 @@ export class Warnet2D {
     this.burstSparks(station);
     audio.play('spark');
     const protection = state.upgrades.ups ? 0.72 : 1;
-    this.chaosTimer = rand(22, 38) * protection * (state.upgrades.ac ? 0.92 : 1);
+    this.chaosTimer = rand(22, 38) * protection * (decorVisible('ac') ? 0.92 : 1);
   }
 
   updateRouter(dt) {
@@ -326,6 +367,137 @@ export class Warnet2D {
     this.addFeed('WiFi putus! Pelanggan gelisah…', 'bad');
     this.notify('📶 WiFi putus! Klik router di dinding untuk reboot.', 'bad');
     audio.play('error');
+  }
+
+  /* ---------------- staff automation ---------------- */
+  updateStaff(dt) {
+    Object.values(this.staffActors).forEach((actor) => {
+      const hired = Boolean(state.staff?.[actor.role]);
+      if (!hired) {
+        actor.phase = 'idle';
+        actor.task = null;
+        actor.bubble = '';
+        actor.bubbleTimer = 0;
+        actor.x = actor.home.x;
+        actor.y = actor.home.y;
+        return;
+      }
+      actor.bubbleTimer = Math.max(0, actor.bubbleTimer - dt);
+      if (actor.phase === 'idle') {
+        this.assignStaffTask(actor);
+        return;
+      }
+      if (actor.phase === 'to' || actor.phase === 'back') {
+        actor.progress = Math.min(1, actor.progress + dt / 1.4);
+        const t = actor.progress;
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        actor.x = actor.fromX + (actor.toX - actor.fromX) * ease;
+        actor.y = actor.fromY + (actor.toY - actor.fromY) * ease;
+        if (actor.progress >= 1) {
+          if (actor.phase === 'to') {
+            actor.phase = 'working';
+            actor.workTimer = actor.task?.work || 1.2;
+          } else {
+            actor.phase = 'idle';
+          }
+        }
+        return;
+      }
+      if (actor.phase === 'working') {
+        actor.workTimer -= dt;
+        if (actor.workTimer <= 0) {
+          this.finishStaffTask(actor);
+          actor.phase = 'back';
+          actor.progress = 0;
+          actor.fromX = actor.x;
+          actor.fromY = actor.y;
+          actor.toX = actor.home.x;
+          actor.toY = actor.home.y;
+        }
+      }
+    });
+  }
+
+  startStaffWalk(actor, x, y, bubble, task, work) {
+    actor.task = { ...task, work };
+    actor.bubble = bubble;
+    actor.bubbleTimer = 5.5;
+    actor.phase = 'to';
+    actor.progress = 0;
+    actor.fromX = actor.x;
+    actor.fromY = actor.y;
+    actor.toX = x;
+    actor.toY = y;
+  }
+
+  assignStaffTask(actor) {
+    if (actor.role === 'operator') {
+      if (!state.upgrades.snack) return;
+      const station = state.stations.find((s) => stationIsActive(s) && s.customer?.order);
+      if (!station) return;
+      const layout = BOOTH_LAYOUT[station.id];
+      if (!layout) return;
+      this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
+        'Antar Pesanan...', { kind: 'order', stationId: station.id }, 0.8);
+      return;
+    }
+    if (state.router.owned && !state.router.online && this.routerReboot <= 0) {
+      this.startStaffWalk(actor, 6.65, 0.8, 'Restart Wi-Fi...', { kind: 'router' }, 2.2);
+      return;
+    }
+    const station = state.stations.find((s) => stationIsActive(s)
+      && s.faults.some((fault) => fault.type === 'dust' || fault.type === 'cable'));
+    if (!station) return;
+    const fault = station.faults.find((entry) => entry.type === 'dust' || entry.type === 'cable');
+    const layout = BOOTH_LAYOUT[station.id];
+    if (!fault || !layout) return;
+    this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
+      fault.type === 'dust' ? 'Bersihin Debu...' : 'Colok Kabel LAN...',
+      { kind: 'fault', stationId: station.id, faultType: fault.type }, 2.2);
+  }
+
+  finishStaffTask(actor) {
+    const task = actor.task;
+    actor.task = null;
+    if (!task) return;
+    if (task.kind === 'order') {
+      const station = state.stations.find((s) => s.id === task.stationId);
+      if (station?.customer?.order) {
+        this.fulfillOrder(station);
+        actor.bubble = 'Pesanan diantar!';
+        actor.bubbleTimer = 2.2;
+      }
+      return;
+    }
+    if (task.kind === 'router') {
+      if (state.router.owned && !state.router.online) {
+        state.router.online = true;
+        this.routerReboot = 0;
+        this.routerTimer = rand(45, 80);
+        this.addFeed('Teknisi junior menyalakan ulang router. WiFi lancar! 📶', 'good');
+        this.notify('📶 Teknisi junior beresin Wi-Fi. Internet kembali!', 'good');
+        actor.bubble = 'Wi-Fi lancar!';
+        actor.bubbleTimer = 2.2;
+        audio.play('post');
+        saveGame();
+      }
+      return;
+    }
+    if (task.kind === 'fault') {
+      const station = state.stations.find((s) => s.id === task.stationId);
+      if (!station) return;
+      const index = station.faults.findIndex((fault) => fault.type === task.faultType);
+      if (index < 0) return;
+      const [fault] = station.faults.splice(index, 1);
+      station.condition = Math.min(100, station.condition + 5);
+      state.repairsDone += 1;
+      actor.bubble = 'Beres, bos!';
+      actor.bubbleTimer = 2.2;
+      this.addFeed(`Teknisi junior membereskan ${fault.label.toLowerCase()} di ${station.name}.`, 'good');
+      this.notify(`🧑‍🔧 ${fault.icon} ${fault.label} di ${station.name} beres!`, 'good');
+      audio.play(task.faultType === 'dust' ? 'air' : 'cable');
+      saveGame();
+    }
   }
 
   updateStatus() {
@@ -498,7 +670,7 @@ export class Warnet2D {
     const customer = station.customer;
     if (!customer?.order) return;
     const order = customer.order;
-    const bonus = order.reward + (state.upgrades.snack ? 180 : 0) + (station.tier === 'vip' ? 80 : 0);
+    const bonus = order.reward + (station.customRig ? 80 : 0);
     addCash(bonus);
     customer.order = null;
     customer.orderServed = true;
@@ -554,6 +726,7 @@ export class Warnet2D {
     this.drawRoomDecor(now);
     this.drawEntities(now);
     this.drawWalkers(now);
+    this.drawStaff(now);
     this.drawAlertsAndOrders(now);
     this.drawAmbient(now);
     this.drawHoverHint(now);
@@ -687,7 +860,7 @@ export class Warnet2D {
     ctx.restore();
 
     // string lights only after the neon upgrade
-    if (state.upgrades.neon) {
+    if (decorVisible('neon')) {
       for (let i = 0; i < 8; i += 1) {
         const a = p(0.6 + i * 1.35, 0, 146);
         ctx.fillStyle = i % 2 ? '#ffdda1' : '#fff0c2';
@@ -697,21 +870,30 @@ export class Warnet2D {
       }
     }
 
-    if (state.upgrades.neon) {
-      ctx.save();
-      ctx.translate(901, 130);
-      ctx.rotate(0.45);
-      ctx.font = '800 25px "Baloo 2", "Trebuchet MS", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.shadowColor = '#ff9f9f';
-      ctx.shadowBlur = 18;
-      ctx.fillStyle = '#fff6ff';
-      ctx.fillText('WARNET', 0, 0);
-      ctx.shadowColor = '#ffb052';
-      ctx.fillStyle = '#ffd1a4';
-      ctx.fillText('WARNET', 0, 0);
-      ctx.restore();
-    }
+    // glowing warnet sign — follows the custom name
+    const signName = (state.warnetName || 'Warnet Cozy').toUpperCase().slice(0, 18);
+    const neonOn = decorVisible('neon');
+    const signSize = signName.length > 14 ? 13 : signName.length > 10 ? 16 : signName.length > 7 ? 19 : 22;
+    const boardW = clamp(signName.length * signSize * 0.62 + 26, 86, 196);
+    ctx.save();
+    ctx.translate(901, 130);
+    ctx.rotate(0.45);
+    ctx.shadowColor = neonOn ? 'rgba(255, 159, 203, .8)' : 'rgba(140, 90, 52, .22)';
+    ctx.shadowBlur = neonOn ? 22 : 6;
+    ctx.fillStyle = neonOn ? '#fff4fc' : '#fff6e2';
+    ctx.strokeStyle = neonOn ? '#ffb4d9' : '#d2a06e';
+    ctx.lineWidth = 2.5;
+    rr(ctx, -boardW / 2, -21, boardW, 40, 12);
+    ctx.fill(); ctx.stroke();
+    ctx.shadowColor = neonOn ? '#ff9f9f' : 'transparent';
+    ctx.shadowBlur = neonOn ? 16 : 0;
+    ctx.font = `800 ${signSize}px "Baloo 2", "Trebuchet MS", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = neonOn ? '#ff9fca' : '#a86c43';
+    ctx.fillText(signName, 0, 7);
+    ctx.fillStyle = neonOn ? '#fff2ff' : '#8a5736';
+    ctx.fillText(signName, 0, 6);
+    ctx.restore();
 
     // left wall poster: open 24 jam
     const pa = p(0, 1.55, 58);
@@ -745,7 +927,7 @@ export class Warnet2D {
       ctx.fill();
     }
 
-    if (state.upgrades.ac) {
+    if (decorVisible('ac')) {
       // wall-mounted AC unit
       const ac = p(0, 0.7, 126);
       ctx.save();
@@ -763,7 +945,7 @@ export class Warnet2D {
     }
 
     // gaming poster furniture
-    if (state.upgrades.poster) {
+    if (decorVisible('poster')) {
       const ga = p(0, 5.1, 62);
       const gb = p(0, 6.5, 62);
       const gc = p(0, 6.5, 116);
@@ -892,7 +1074,7 @@ export class Warnet2D {
     ctx.stroke();
 
     // cozy rugs only after buying the carpet furniture
-    if (state.upgrades.rug) {
+    if (decorVisible('rug')) {
       this.drawRug({ x: 5.55, y: 4.35 }, 2.9, 2.1, 'rgba(123, 210, 192, .28)');
       this.drawRug({ x: 2.5, y: 4.35 }, 2.9, 2.1, 'rgba(255, 176, 140, .2)');
     }
@@ -945,7 +1127,7 @@ export class Warnet2D {
   drawRoomDecor(now) {
     const { ctx } = this;
     // hanging warm lamps after neon; one bare bulb keeps an empty ruko lit
-    const lamps = state.upgrades.neon
+    const lamps = decorVisible('neon')
       ? [
         { x: 3.5, y: 2.1, phase: 0.1 },
         { x: 6.4, y: 2.1, phase: 1.5 },
@@ -989,7 +1171,7 @@ export class Warnet2D {
       ctx.fill();
     });
 
-    if (state.upgrades.fan) this.drawFan(now);
+    if (decorVisible('fan')) this.drawFan(now);
     if (this.empty) this.drawDustyEmpty(now);
 
     // tiny dust in sunbeam
@@ -1073,7 +1255,7 @@ export class Warnet2D {
       entities.push({ depth: SNACK.x + SNACK.y, draw: () => this.drawSnackCounter(now) });
     }
     entities.push({ depth: ENTRANCE.x + ENTRANCE.y, draw: () => this.drawEntrance(now) });
-    const cozy = state.upgrades.rug || state.upgrades.neon || state.upgrades.ac;
+    const cozy = decorVisible('rug') || decorVisible('neon') || decorVisible('ac');
     if (cozy) {
       entities.push({ depth: 0.9 + 2.1, draw: () => this.drawPlant(iso(0.9, 2.1), 1.05) });
       entities.push({ depth: 10.5 + 4.8, draw: () => this.drawPlant(iso(10.5, 4.8), 0.82) });
@@ -1090,22 +1272,24 @@ export class Warnet2D {
     const layout = CASHIER;
     this.shadowAt(base, 84, 18, 0.16);
 
-    // operator behind counter
-    const headX = base.x - 4;
-    const headY = base.y - 83;
-    ctx.fillStyle = '#83d6c4';
-    rr(ctx, headX - 13, headY + 13, 26, 34, 10);
-    ctx.fill();
-    ctx.fillStyle = '#efb68f';
-    ctx.beginPath(); ctx.arc(headX, headY, 12.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#4b2e21';
-    ctx.beginPath(); ctx.arc(headX, headY - 3, 13, Math.PI, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(headX + 11, headY + 7, 5, 9, 0.3, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#74452f';
-    ctx.beginPath(); ctx.arc(headX - 4, headY + 1, 1.3, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(headX + 4, headY + 1, 1.3, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#c98263'; ctx.lineWidth = 1.1;
-    ctx.beginPath(); ctx.arc(headX, headY + 4, 4, 0.15, Math.PI - 0.15); ctx.stroke();
+    // operator behind counter (the hired one is animated separately)
+    if (!state.staff?.operator) {
+      const headX = base.x - 4;
+      const headY = base.y - 83;
+      ctx.fillStyle = '#83d6c4';
+      rr(ctx, headX - 13, headY + 13, 26, 34, 10);
+      ctx.fill();
+      ctx.fillStyle = '#efb68f';
+      ctx.beginPath(); ctx.arc(headX, headY, 12.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4b2e21';
+      ctx.beginPath(); ctx.arc(headX, headY - 3, 13, Math.PI, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(headX + 11, headY + 7, 5, 9, 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#74452f';
+      ctx.beginPath(); ctx.arc(headX - 4, headY + 1, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(headX + 4, headY + 1, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#c98263'; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(headX, headY + 4, 4, 0.15, Math.PI - 0.15); ctx.stroke();
+    }
 
     // counter body
     this.isoBox(layout.x - 1.55, layout.y - 0.55, 3.15, 1.25, 54, 0, {
@@ -1806,7 +1990,7 @@ export class Warnet2D {
 
   drawChair(station, chair, now) {
     const { ctx } = this;
-    const gaming = state.upgrades.chairs;
+    const gaming = decorVisible('chairs');
     const vip = station.tier === 'vip';
     const seatColor = gaming ? (vip ? '#f3a9c3' : '#8adccb') : '#c98a56';
     const backColor = gaming ? (vip ? '#df88a6' : '#63c4b3') : '#b17648';
@@ -1969,6 +2153,93 @@ export class Warnet2D {
     ctx.beginPath(); ctx.arc(x - 10, y - 30 + bob, 3, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(x + 10, y - 30 + bob, 3, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+  }
+
+  /* ---------------- rendering: staff ---------------- */
+  drawStaff(now) {
+    Object.values(this.staffActors).forEach((actor) => {
+      if (!state.staff?.[actor.role]) return;
+      this.drawStaffActor(actor, now);
+    });
+  }
+
+  drawStaffActor(actor, now) {
+    const { ctx } = this;
+    const base = iso(actor.x, actor.y, 0);
+    const moving = actor.phase === 'to' || actor.phase === 'back';
+    const working = actor.phase === 'working';
+    const step = moving ? Math.sin(now * 0.016) : Math.sin(now * 0.003);
+    const bob = moving ? Math.abs(step) * 1.6 : Math.sin(now * 0.002) * 0.7;
+    const operator = actor.role === 'operator';
+    const shirt = operator ? '#8ee4d2' : '#9cc4ec';
+    const apron = operator ? '#3f9d8d' : '#4d7fba';
+    const skin = '#efb68f';
+    const hair = operator ? '#3f2a1d' : '#2e2b28';
+
+    this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.13);
+    ctx.save();
+    ctx.strokeStyle = '#5f4b3b'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(base.x - 3, base.y - 18 + bob); ctx.lineTo(base.x - 5 - step * 3, base.y - 1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(base.x + 3, base.y - 18 + bob); ctx.lineTo(base.x + 5 + step * 3, base.y - 1); ctx.stroke();
+
+    // body + apron
+    ctx.fillStyle = shirt;
+    ctx.strokeStyle = 'rgba(80, 50, 35, .25)'; ctx.lineWidth = 1.3;
+    rr(ctx, base.x - 10, base.y - 41 + bob, 20, 25, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = apron;
+    rr(ctx, base.x - 7, base.y - 34 + bob, 14, 17, 5); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.38)';
+    rr(ctx, base.x - 4, base.y - 32 + bob, 8, 3, 1.5); ctx.fill();
+
+    // arms (busy when working)
+    ctx.strokeStyle = skin; ctx.lineWidth = 4;
+    const armLift = working ? 8 + Math.sin(now * 0.012) * 2 : 0;
+    ctx.beginPath(); ctx.moveTo(base.x - 8, base.y - 35 + bob); ctx.lineTo(base.x - 13, base.y - 23 + bob - armLift); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(base.x + 8, base.y - 35 + bob); ctx.lineTo(base.x + 13, base.y - 23 + bob - armLift); ctx.stroke();
+
+    // head
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.arc(base.x, base.y - 49 + bob, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = hair;
+    ctx.beginPath(); ctx.arc(base.x, base.y - 51 + bob, 10.5, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(base.x - 8, base.y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#74452f';
+    ctx.beginPath(); ctx.arc(base.x - 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(base.x + 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
+    if (!operator) {
+      ctx.fillStyle = '#5d89c2';
+      rr(ctx, base.x - 11, base.y - 57 + bob, 22, 6, 3); ctx.fill();
+      ctx.fillStyle = '#3f6d9f';
+      rr(ctx, base.x - 6, base.y - 59 + bob, 12, 4, 2); ctx.fill();
+    }
+    ctx.restore();
+
+    if (actor.bubble && actor.bubbleTimer > 0) {
+      ctx.save();
+      ctx.font = '800 9px "Nunito", sans-serif';
+      const text = actor.bubble;
+      const w = ctx.measureText(text).width + 18;
+      const bx = clamp(base.x - w / 2, 8, VIEW_W - w - 8);
+      const by = base.y - 78 - bob;
+      ctx.shadowColor = 'rgba(140, 90, 52, .22)';
+      ctx.shadowBlur = 9;
+      ctx.fillStyle = '#fffdf3';
+      ctx.strokeStyle = operator ? '#8fd9c8' : '#9cc4ec';
+      ctx.lineWidth = 1.8;
+      rr(ctx, bx, by, w, 20, 9);
+      ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fffdf3';
+      ctx.beginPath();
+      ctx.moveTo(base.x - 5, by + 19);
+      ctx.lineTo(base.x, by + 28);
+      ctx.lineTo(base.x + 5, by + 19);
+      ctx.fill();
+      ctx.fillStyle = '#6f4c34';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, bx + w / 2, by + 14);
+      ctx.restore();
+    }
   }
 
   /* ---------------- rendering: alerts & orders ---------------- */

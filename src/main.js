@@ -3,8 +3,10 @@ import {
   state, saveGame, resetGame, formatRupiah, addCash, spendCash, hourlyRate,
   repairStation, upgradeCondition, installCustomRig, installCaseFan,
   buyShopItem, ensureBuildOrders, completeBuildOrder, acceptBuildOrder,
-  cancelActiveOrder, nextDay, SHOP_ITEMS, FURNITURE_ITEMS,
+  cancelActiveOrder, nextDay, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
+  setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
+  demandFactor, priceFairness, decorVisible,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -28,6 +30,8 @@ const dom = {
   btnOpenWorkbench: $('btn-open-workbench'),
   btnShop: $('btn-shop'),
   btnFurniture: $('btn-furniture'),
+  btnManage: $('btn-manage'),
+  btnStaff: $('btn-staff'),
   btnSound: $('btn-sound'),
   btnHelp: $('btn-help'),
   btnCallCustomer: $('btn-call-customer'),
@@ -41,6 +45,14 @@ const dom = {
   furnitureModal: $('furniture-modal'),
   furnitureGrid: $('furniture-grid'),
   furnitureNote: $('furniture-note'),
+  manageModal: $('manage-modal'),
+  manageName: $('manage-name'),
+  manageBooths: $('manage-booths'),
+  manageDecor: $('manage-decor'),
+  manageDemand: $('manage-demand'),
+  staffModal: $('staff-modal'),
+  staffGrid: $('staff-grid'),
+  staffNote: $('staff-note'),
   helpModal: $('help-modal'),
   titleScreen: $('title-screen'),
   loadingBar: $('loading-bar'),
@@ -98,7 +110,7 @@ function refreshSound() {
 
 /* ---------------- modals ---------------- */
 function closeModals() {
-  [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.helpModal].forEach((modal) => {
+  [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal].forEach((modal) => {
     if (modal) modal.hidden = true;
   });
 }
@@ -124,6 +136,16 @@ function openShop() {
 function openFurniture() {
   renderFurniture();
   openModal(dom.furnitureModal);
+}
+
+function openManage() {
+  renderManage();
+  openModal(dom.manageModal);
+}
+
+function openStaff() {
+  renderStaff();
+  openModal(dom.staffModal);
 }
 
 function openHelp() {
@@ -460,7 +482,135 @@ function installPC(stationId) {
   }
 }
 
-/* ---------------- workbench ---------------- */
+/* ---------------- management + staff ---------------- */
+const PRICE_LABELS = {
+  reguler: 'PC Reguler', vip: 'PC VIP', mie: 'Mie Instan', teh: 'Es Teh',
+};
+
+function priceOutput(key) {
+  const value = formatRupiah(state.pricing[key]);
+  return key === 'mie' || key === 'teh' ? `${value}/${key === 'mie' ? 'porsi' : 'gelas'}` : `${value}/jam`;
+}
+
+function updateManagePriceOutputs() {
+  Object.keys(PRICE_LABELS).forEach((key) => {
+    const input = $(`price-${key}`);
+    const output = $(`out-price-${key}`);
+    if (input) input.value = String(state.pricing[key]);
+    if (output) output.textContent = priceOutput(key);
+  });
+}
+
+function updateManageDemand() {
+  if (!dom.manageDemand) return;
+  const factor = demandFactor();
+  dom.manageDemand.textContent = `Permintaan ${factor.toFixed(2)}×`;
+  dom.manageDemand.className = `pill ${factor >= 1 ? 'good' : factor >= 0.7 ? 'cyan' : 'bad'}`;
+  dom.manageDemand.title = factor >= 1
+    ? 'Harga bersahabat: pelanggan datang lebih cepat.'
+    : 'Harga terlalu mahal: pelanggan datang lebih lambat.';
+}
+
+function renderManageBooths() {
+  if (!dom.manageBooths) return;
+  dom.manageBooths.innerHTML = state.stations.map((station) => {
+    const locked = !station.owned;
+    const vip = station.tier === 'vip';
+    const fair = priceFairness(station);
+    return `
+      <article class="manage-booth ${locked ? 'is-locked' : ''}">
+        <div class="manage-booth-top">
+          <strong>${station.name}</strong>
+          <span class="pill ${station.hasPC ? 'good' : ''}">${locked ? 'Belum dibeli' : station.hasPC ? 'PC aktif' : 'Meja siap'}</span>
+        </div>
+        <div class="manage-booth-actions">
+          <button class="btn btn-chip ${vip ? '' : 'is-active'}" type="button" data-booth="${station.id}" data-tier="standard" ${locked ? 'disabled' : ''}>Reguler</button>
+          <button class="btn btn-chip ${vip ? 'is-active' : ''}" type="button" data-booth="${station.id}" data-tier="vip" ${locked ? 'disabled' : ''}>VIP</button>
+          <button class="btn btn-chip ${station.customRig ? 'is-active' : ''}" type="button" data-rig="${station.id}" ${station.hasPC ? '' : 'disabled'}>${station.customRig ? 'Rig Custom ✓' : 'Pasang Rig'}</button>
+        </div>
+        <small>${station.hasPC
+          ? `${formatRupiah(hourlyRate(station))}/jam · harga ${fair >= 0.8 ? 'wajar' : 'kemahalan'}`
+          : 'Pasang PC dulu di panel bilik.'}</small>
+      </article>`;
+  }).join('');
+}
+
+function renderManageDecor() {
+  if (!dom.manageDecor) return;
+  const decor = ROOM_UPGRADES.filter((item) => ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'].includes(item.id));
+  dom.manageDecor.innerHTML = decor.map((item) => {
+    const owned = Boolean(state.upgrades[item.id]);
+    const visible = decorVisible(item.id);
+    return `
+      <button class="decor-chip ${visible ? 'is-on' : ''}" type="button" data-decor="${item.id}" ${owned ? '' : 'disabled'}>
+        <span aria-hidden="true">${item.emoji}</span>
+        <strong>${item.name}</strong>
+        <small>${owned ? (visible ? 'Tampil' : 'Disembunyikan') : 'Belum dibeli'}</small>
+      </button>`;
+  }).join('');
+}
+
+function renderManage() {
+  if (dom.manageName) dom.manageName.value = state.warnetName || 'Warnet Cozy';
+  updateManagePriceOutputs();
+  updateManageDemand();
+  renderManageBooths();
+  renderManageDecor();
+}
+
+function renderStaff() {
+  if (!dom.staffGrid) return;
+  dom.staffGrid.innerHTML = STAFF_TYPES.map((type) => {
+    const hired = Boolean(state.staff[type.id]);
+    return `
+      <article class="staff-item ${hired ? 'is-hired' : ''}">
+        <span class="staff-emoji" aria-hidden="true">${type.emoji}</span>
+        <div class="staff-copy">
+          <h3>${type.name}</h3>
+          <p>${type.desc}</p>
+          <div class="staff-meta">
+            <span>Rekrut ${formatRupiah(type.fee)}</span>
+            <span>Gaji ${formatRupiah(type.wage)}/hari</span>
+          </div>
+        </div>
+        <button class="btn ${hired ? 'btn-soft' : 'btn-mint'}" type="button" data-staff="${type.id}">
+          ${hired ? 'Berhentikan' : 'Rekrut'}
+        </button>
+      </article>`;
+  }).join('');
+  const wages = dailyWages();
+  if (dom.staffNote) {
+    dom.staffNote.textContent = wages
+      ? `Total gaji harian ${formatRupiah(wages)} dipotong otomatis saat hari berganti.`
+      : 'Belum ada karyawan. Rekrut untuk otomatisasi ringan.';
+  }
+}
+
+function refreshSelectedStation() {
+  if (!selectedStationId) return;
+  const station = state.stations.find((entry) => entry.id === selectedStationId);
+  if (station && dom.stationPanel && !dom.stationPanel.hidden) renderStationPanel(station);
+}
+
+function applyManageResult(result) {
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (!result.ok) return;
+  audio.play('click');
+  refreshHud();
+  renderManage();
+  renderFurniture();
+  refreshSelectedStation();
+}
+
+function applyStaffResult(result) {
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (!result.ok) return;
+  audio.play('cash');
+  refreshHud();
+  renderStaff();
+}
+
+
 function openWorkbench(job) {
   if (mode === 'workbench' || !job) return;
   closeModals();
@@ -655,6 +805,8 @@ function resetRuntime(message) {
   renderJobs();
   renderShop();
   renderFurniture();
+  renderManage();
+  renderStaff();
   refreshSound();
 }
 
@@ -673,7 +825,7 @@ function enterGame(reset) {
     resetGame();
     ensureBuildOrders();
     resetRuntime('Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.');
-    toast('🏚️ Ruko kosong siap. Mulai dari Rp 3.500.000!', 'cash');
+    toast('🏚️ Ruko kosong siap. Mulai dari Rp 15.000.000!', 'cash');
   } else {
     resetRuntime('');
     toast(`💾 Save dimuat. Hari ${state.day}, ${formatRupiah(state.cash)}.`, 'cash');
@@ -697,6 +849,8 @@ dom.btnFloorMode?.addEventListener('click', () => {
 dom.btnOpenWorkbench?.addEventListener('click', openJobs);
 dom.btnShop?.addEventListener('click', openShop);
 dom.btnFurniture?.addEventListener('click', openFurniture);
+dom.btnManage?.addEventListener('click', openManage);
+dom.btnStaff?.addEventListener('click', openStaff);
 dom.btnHelp?.addEventListener('click', openHelp);
 dom.btnSound?.addEventListener('click', () => {
   audio.init();
@@ -713,6 +867,8 @@ $('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden 
 $('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });
 $('btn-shop-close')?.addEventListener('click', () => { dom.shopModal.hidden = true; });
 $('btn-furniture-close')?.addEventListener('click', () => { dom.furnitureModal.hidden = true; });
+$('btn-manage-close')?.addEventListener('click', () => { dom.manageModal.hidden = true; });
+$('btn-staff-close')?.addEventListener('click', () => { dom.staffModal.hidden = true; });
 $('btn-help-close')?.addEventListener('click', () => { dom.helpModal.hidden = true; });
 
 dom.jobsModal?.addEventListener('click', (event) => {
@@ -756,6 +912,53 @@ dom.furnitureModal?.addEventListener('click', (event) => {
   if (install && !install.disabled) installPC(install.dataset.installPc);
 });
 
+dom.manageModal?.addEventListener('click', (event) => {
+  if (event.target === dom.manageModal) {
+    dom.manageModal.hidden = true;
+    return;
+  }
+  const tier = event.target.closest('[data-booth][data-tier]');
+  if (tier && !tier.disabled) {
+    applyManageResult(setStationTier(tier.dataset.booth, tier.dataset.tier));
+    return;
+  }
+  const rig = event.target.closest('[data-rig]');
+  if (rig && !rig.disabled) {
+    applyManageResult(toggleStationRig(rig.dataset.rig));
+    return;
+  }
+  const decor = event.target.closest('[data-decor]');
+  if (decor && !decor.disabled) {
+    applyManageResult(toggleDecor(decor.dataset.decor));
+  }
+});
+
+dom.manageModal?.addEventListener('input', (event) => {
+  if (event.target === dom.manageName) {
+    state.warnetName = event.target.value.slice(0, 18);
+    saveGame();
+    return;
+  }
+  const key = event.target.dataset?.price;
+  if (!key || !PRICE_LABELS[key]) return;
+  state.pricing[key] = Number(event.target.value);
+  updateManagePriceOutputs();
+  updateManageDemand();
+  renderManageBooths();
+  saveGame();
+});
+
+dom.staffModal?.addEventListener('click', (event) => {
+  if (event.target === dom.staffModal) {
+    dom.staffModal.hidden = true;
+    return;
+  }
+  const button = event.target.closest('[data-staff]');
+  if (!button || button.disabled) return;
+  const id = button.dataset.staff;
+  applyStaffResult(state.staff[id] ? fireStaff(id) : hireStaff(id));
+});
+
 dom.helpModal?.addEventListener('click', (event) => {
   if (event.target === dom.helpModal) dom.helpModal.hidden = true;
 });
@@ -788,6 +991,8 @@ window.addEventListener('keydown', (event) => {
   if (!dom.jobsModal.hidden) { dom.jobsModal.hidden = true; return; }
   if (!dom.shopModal.hidden) { dom.shopModal.hidden = true; return; }
   if (!dom.furnitureModal.hidden) { dom.furnitureModal.hidden = true; return; }
+  if (!dom.manageModal.hidden) { dom.manageModal.hidden = true; return; }
+  if (!dom.staffModal.hidden) { dom.staffModal.hidden = true; return; }
   if (!dom.helpModal.hidden) { dom.helpModal.hidden = true; return; }
   if (!dom.stationPanel.hidden) dom.stationPanel.hidden = true;
 });
@@ -807,6 +1012,8 @@ if (dom.warnetCanvas) {
 renderJobs();
 renderShop();
 renderFurniture();
+renderManage();
+renderStaff();
 startLoading();
 
 function frame(now) {
@@ -818,8 +1025,10 @@ function frame(now) {
     dayClock += dt;
     if (dayClock >= 150) {
       dayClock = 0;
-      nextDay();
-      toast(`☀️ Hari ${state.day} dimulai. Bonus operasional masuk!`, 'cash');
+      const report = nextDay();
+      toast(report.wages > 0
+        ? `☀️ Hari ${state.day} dimulai. Gaji karyawan -${formatRupiah(report.wages)}.`
+        : `☀️ Hari ${state.day} dimulai. Bonus operasional masuk!`, report.wages > 0 ? '' : 'cash');
       refreshHud();
       saveGame();
     }
