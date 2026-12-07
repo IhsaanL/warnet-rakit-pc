@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { audio } from './audio.js';
-import { GRAPHICS, getGraphicsQuality, HARDWARE, orderHardwareTier, stationHardwareTier } from './state.js';
+import { GRAPHICS, getGraphicsQuality, HARDWARE, orderHardwareTier, stationHardwareTier, isSoftwareFaultType, buildLaborCost } from './state.js';
 
 const PALETTE = {
   shell: 0xcfe6dc,
@@ -67,6 +67,24 @@ const TRAY = {
   psu: new THREE.Vector3(-1.24, 0.985, 1.17),
 };
 const TOOL_NAMES = { air: 'Compressed Air', paste: 'Thermal Paste', screw: 'Obeng', cable: 'Kabel', power: 'Tes Daya' };
+const SOFTWARE_TASKS = {
+  driver: {
+    icon: '🧩', title: 'Driver Manager', action: 'Pindai & pasang',
+    desc: 'Deteksi driver GPU, chipset, dan audio yang hilang atau korup lalu pasang ulang.',
+  },
+  malware: {
+    icon: '🦠', title: 'Malware & Virus Scanner', action: 'Scan & karantina',
+    desc: 'Pindai file terinfeksi yang membebani disk, CPU, dan jaringan warnet.',
+  },
+  boot: {
+    icon: '💠', title: 'Boot & OS Repair', action: 'Perbaiki boot',
+    desc: 'Pulihkan boot record korup dan blue-screen system error sebelum POST.',
+  },
+  bloat: {
+    icon: '🧹', title: 'Startup & Junk Cleaner', action: 'Bersihkan startup',
+    desc: 'Matikan bloatware dan startup berat agar idle CPU serta suhu turun.',
+  },
+};
 const PART_LABELS = {
   cpu: 'CPU',
   cooler: 'CPU Cooler',
@@ -151,10 +169,42 @@ export class Workbench3D {
       diagRun: document.getElementById('wb-diag-run'),
       diagComplete: document.getElementById('wb-diag-complete'),
       diagNote: document.getElementById('wb-diag-note'),
+      techos: document.getElementById('wb-techos'),
+      techosList: document.getElementById('wb-techos-list'),
+      techosNote: document.getElementById('wb-techos-note'),
     };
+    this.softwareTasks = [];
+    this.softwareJob = null;
+    this.softwareUiClock = 0;
+    this.monitorLogs = [];
+    this.monitorLogClock = 0;
+    this.monitorBootIndex = 0;
+    this.monitorDiagIndex = 0;
+    this.telemetryClock = 0;
+    this.tempHistory = [];
+    this.monitorFocused = false;
+    this.bootLogs = [
+      'BIOS v2.7 · memory training 3200MHz',
+      'CPU microcode load · 8 core online',
+      'GPU VBIOS handshake · PCIe x16',
+      'Storage SMART check · boot sector',
+      'POST OK · handing off to TechOS',
+    ];
+    this.diagLogs = [
+      '+12V rail sampling under idle load',
+      'CPU package power ramp · 100%',
+      'GPU stress load · fans 92%',
+      'Thermal probe settling · check paste',
+      'PSU transient response within spec',
+    ];
+    this.stressLogs = [
+      'Stress 10s · CPU + GPU full load',
+      'Temperature curve stable · FPS 144',
+      'PSU wattage headroom verified',
+    ];
     this.clock = new THREE.Clock();
     this.pointer = {
-      down: false, dragged: false, hitPart: false, startX: 0, startY: 0, x: 0, y: 0,
+      down: false, dragged: false, hitPart: false, monitorHit: false, startX: 0, startY: 0, x: 0, y: 0,
     };
     this.initRenderer();
     this.initScene();
@@ -369,6 +419,7 @@ export class Workbench3D {
       return index !== -1 && index < this.stepIndex;
     };
     return station.faults.filter((fault) => {
+      if (isSoftwareFaultType(fault.type)) return false;
       if (fault.type === 'bsod') return !(done('fix-ram') && done('fix-cable'));
       const action = stepOf[fault.type];
       return action ? !done(action) : true;
@@ -448,7 +499,7 @@ export class Workbench3D {
       this.dom.diagRun.disabled = this.completed || running || this.busy || this.testingPost;
       this.dom.diagRun.textContent = status === 'SYSTEM HEALTHY' ? '🔁 Ulangi Stress Test' : '⚡ Power On / Run Stress Test';
     }
-    if (this.dom.diagComplete) this.dom.diagComplete.disabled = this.completed || !this.diagHealthy;
+    if (this.dom.diagComplete) this.dom.diagComplete.disabled = this.completed || !this.diagHealthy || !this.softwareReady();
   }
 
   runDiagnostic() {
@@ -461,6 +512,12 @@ export class Workbench3D {
     this.diag.values = null;
     this.diag.status = 'BOOT LOOP / INSTABLE';
     this.diag.note = 'Menyalakan PSU, membaca rail +12V / +5V / +3.3V, lalu membebani CPU + GPU…';
+    this.tempHistory = [];
+    this.monitorLogs = [];
+    this.monitorLogClock = 0;
+    this.monitorBootIndex = 0;
+    this.monitorDiagIndex = 0;
+    this.pushMonitorLog('Diagnostic start · PSU power-on');
     this.dom.diag12v.textContent = '…';
     this.dom.diag5v.textContent = '…';
     this.dom.diag33v.textContent = '…';
@@ -504,6 +561,11 @@ export class Workbench3D {
       audio.play('error');
       return;
     }
+    if (!this.softwareReady()) {
+      this.showToast('Complete Repair terkunci: selesaikan semua tugas di TechOS Utility.', 'bad');
+      audio.play('error');
+      return;
+    }
     this.completed = true;
     this.stepIndex = this.steps.length;
     this.benchPercent = 100;
@@ -521,88 +583,242 @@ export class Workbench3D {
     });
   }
 
-  drawDiagScreen() {
+  monitorFaults() {
+    const faults = this.mode === 'repair' ? this.diagRemainingFaults() : [];
+    const pasteMissing = this.mode === 'repair'
+      ? faults.includes('paste')
+      : this.steps.some((step, index) => step.action === 'paste-new' && index >= this.stepIndex);
+    const coolerMissing = this.mode === 'build'
+      && !(this.parts?.cooler && this.parts.cooler.position.distanceTo(INSTALL.cooler) < 0.08);
+    const psuMissing = this.mode === 'build'
+      && !(this.parts?.psu && this.parts.psu.position.distanceTo(INSTALL.psu) < 0.08);
+    return { faults, pasteMissing, coolerMissing, psuMissing, psuFault: faults.includes('psu') };
+  }
+
+  monitorFatal() {
+    const testing = this.testingPost || this.diag.phase === 'running' || Boolean(this.stress);
+    if (!testing) return '';
+    const state = this.monitorFaults();
+    if (state.psuMissing) return 'PSU_NOT_INSTALLED';
+    if (state.coolerMissing) return 'CPU_COOLER_MISSING';
+    if (state.pasteMissing) return 'THERMAL_PASTE_MISSING';
+    const hw = this.hardwareProfile();
+    const condition = this.job?.station?.condition ?? 100;
+    const rated = clampNum(0.4 + condition * 0.006, 0.4, 1);
+    const capacityFactor = this.mode === 'repair' && this.postPassed && state.faults.length === 0
+      ? Math.max(rated, 0.92) : rated;
+    const capacity = Math.round(hw.psuCapacity * capacityFactor);
+    const loadW = Math.round(hw.wattage * 1.32);
+    if (loadW > capacity) return 'PSU_WATTAGE_EXCEEDED';
+    return '';
+  }
+
+  telemetryValues() {
+    if (this.diag.values) return this.diag.values;
+    const hw = this.hardwareProfile();
+    const state = this.monitorFaults();
+    const powered = !state.psuFault && !state.psuMissing;
+    const loadW = Math.round(hw.wattage * (this.stress || this.diag.phase === 'running' ? 1.32 : 1));
+    const condition = this.job?.station?.condition ?? 100;
+    const capacityFactor = this.mode === 'repair'
+      ? (this.postPassed && state.faults.length === 0
+        ? Math.max(clampNum(0.4 + condition * 0.006, 0.4, 1), 0.92)
+        : clampNum(0.4 + condition * 0.006, 0.4, 1))
+      : 1;
+    const capacity = Math.round(hw.psuCapacity * capacityFactor);
+    const loadRatio = loadW / Math.max(1, capacity);
+    const sag = Math.max(0, loadRatio - 0.85);
+    const drop = clampNum(sag * 2.6, 0, 2.4);
+    const penalty = (state.pasteMissing ? 7 : 0) + (state.coolerMissing ? 10 : 0);
+    const idle = powered
+      ? Math.round((27 + hw.parts.cpu.heat * 0.06 + hw.parts.gpu.heat * 0.025 - hw.parts.cooler.perf * 0.1 + penalty) * 10) / 10
+      : 0;
+    const load = powered ? Math.round((idle + 7 + hw.parts.gpu.heat * 0.07 + penalty * 1.2) * 10) / 10 : 0;
+    return {
+      v12: powered ? 12 - drop : 0,
+      v5: powered ? 5 - drop * 0.32 : 0,
+      v33: powered ? 3.3 - drop * 0.18 : 0,
+      idle,
+      load,
+      loadW,
+      capacity,
+      ratio: Math.round(loadRatio * 100),
+      healthy: false,
+    };
+  }
+
+  pushMonitorLog(text) {
+    const stamp = new Date().toLocaleTimeString('id-ID', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    this.monitorLogs.push(`${stamp} ${text}`);
+    if (this.monitorLogs.length > 8) this.monitorLogs.splice(0, this.monitorLogs.length - 8);
+  }
+
+  monitorStatus(values) {
+    if (this.testingPost) return 'POST TEST';
+    if (this.diag.phase === 'running' || this.stress) return 'STRESS TEST';
+    if (this.diag.values) return this.diag.status;
+    if (!values.v12) return 'NO POWER';
+    return this.postPassed ? 'POST OK' : 'IDLE';
+  }
+
+  drawMonitorTelemetry() {
+    if (!this.screenCanvas) return;
+    const fatal = this.monitorFatal();
+    if (fatal) {
+      this.drawBsod(fatal);
+      return;
+    }
+    const ctx = this.screenCanvas.getContext('2d');
+    const w = this.screenCanvas.width;
+    const h = this.screenCanvas.height;
+    const values = this.telemetryValues();
+    const status = this.monitorStatus(values);
+    if (values.load > 0 || values.idle > 0) {
+      this.tempHistory.push(values.load);
+      if (this.tempHistory.length > 64) this.tempHistory.shift();
+    }
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#07110f');
+    grad.addColorStop(1, '#0b201c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(110, 231, 212, .08)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 32) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (let y = 0; y < h; y += 32) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    ctx.fillStyle = '#6ee7d4';
+    ctx.font = '800 14px "Nunito", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('WARNET • LIVE BENCH MONITOR', 22, 28);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(110, 231, 212, .55)';
+    ctx.fillText('TECHOS / PSU / THERMAL', w - 22, 28);
+    ctx.textAlign = 'left';
+    ctx.font = '800 28px "Baloo 2", "Nunito", sans-serif';
+    ctx.fillStyle = status === 'POST OK' ? '#6ee7a8' : status === 'NO POWER' ? '#ff8a72' : '#ffc15c';
+    ctx.fillText(status, 22, 62);
+
+    const nominal = [12, 5, 3.3];
+    const vals = [values.v12, values.v5, values.v33];
+    const labels = ['+12V', '+5V', '+3.3V'];
+    for (let i = 0; i < 3; i += 1) {
+      const y = 96 + i * 34;
+      ctx.fillStyle = '#d7fff5';
+      ctx.font = '800 13px "Nunito", sans-serif';
+      ctx.fillText(labels[i], 22, y + 4);
+      ctx.fillStyle = 'rgba(255,255,255,.1)';
+      ctx.fillRect(78, y - 7, 170, 14);
+      const ratio = nominal[i] ? clampNum((values.v12 > 0 ? vals[i] / nominal[i] : 0), 0, 1.05) : 0;
+      ctx.fillStyle = values.v12 > 0 ? (ratio > 0.94 ? '#6ee7d4' : '#ffc15c') : '#ff8a72';
+      ctx.fillRect(78, y - 7, Math.max(2, 170 * ratio), 14);
+      ctx.fillStyle = '#d7fff5';
+      ctx.font = '800 12px "Nunito", sans-serif';
+      ctx.fillText(values.v12 > 0 ? `${vals[i].toFixed(2)} V` : '0.00 V', 258, y + 4);
+    }
+
+    const loadRatio = clampNum(values.loadW / Math.max(1, values.capacity), 0, 1.2);
+    ctx.fillStyle = '#9bc9c0';
+    ctx.font = '700 12px "Nunito", sans-serif';
+    ctx.fillText('PSU LOAD', 22, 222);
+    ctx.fillStyle = 'rgba(255,255,255,.1)';
+    ctx.fillRect(78, 210, 170, 14);
+    ctx.fillStyle = loadRatio > 0.95 ? '#ff8a72' : loadRatio > 0.8 ? '#ffc15c' : '#6ee7d4';
+    ctx.fillRect(78, 210, Math.max(2, 170 * Math.min(1, loadRatio)), 14);
+    ctx.fillStyle = '#d7fff5';
+    ctx.font = '800 12px "Nunito", sans-serif';
+    ctx.fillText(`${values.loadW}W / ${values.capacity}W · ${values.ratio}%`, 258, 222);
+
+    // live temperature curve
+    ctx.fillStyle = '#9bc9c0';
+    ctx.font = '700 12px "Nunito", sans-serif';
+    ctx.fillText('TEMP °C', 22, 254);
+    ctx.strokeStyle = 'rgba(110, 231, 212, .2)';
+    ctx.strokeRect(22, 262, 280, 82);
+    const history = this.tempHistory;
+    if (history.length > 1) {
+      const min = Math.min(...history, 25) - 2;
+      const max = Math.max(...history, 60) + 2;
+      ctx.strokeStyle = values.load > 80 ? '#ff8a72' : '#6ee7d4';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      history.forEach((temp, index) => {
+        const x = 22 + (index / 63) * 280;
+        const y = 262 + 82 - ((temp - min) / Math.max(1, max - min)) * 82;
+        if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(110, 231, 212, .8)';
+    ctx.font = '700 11px "Nunito", sans-serif';
+    ctx.fillText(`IDLE ${values.idle.toFixed(1)}°C · LOAD ${values.load.toFixed(1)}°C`, 22, 360);
+
+    // live POST / stress logs
+    const logX = 326;
+    ctx.fillStyle = '#8ff2df';
+    ctx.font = '800 12px "Nunito", sans-serif';
+    ctx.fillText('EVENT LOG', logX, 96);
+    ctx.font = '700 10.5px "Nunito", sans-serif';
+    const logs = this.monitorLogs.length ? this.monitorLogs : ['Menunggu POST / stress test…'];
+    logs.slice(-8).forEach((line, index) => {
+      ctx.fillStyle = index === logs.length - 1 ? '#d7fff5' : 'rgba(155, 201, 192, .72)';
+      ctx.fillText(line.length > 45 ? `${line.slice(0, 45)}…` : line, logX, 118 + index * 21);
+    });
+
+    const warning = this.monitorFaults();
+    if (warning.pasteMissing || warning.coolerMissing || warning.psuFault) {
+      ctx.fillStyle = '#ff9b85';
+      ctx.font = '800 11px "Nunito", sans-serif';
+      ctx.fillText(warning.psuFault ? '⚠ PSU FAULT — rail offline'
+        : warning.coolerMissing ? '⚠ COOLER MISSING — thermal runaway'
+          : '⚠ THERMAL PASTE MISSING — temp rising', 22, 390);
+    } else {
+      ctx.fillStyle = 'rgba(110, 231, 212, .45)';
+      ctx.font = '700 10.5px "Nunito", sans-serif';
+      ctx.fillText('Klik layar monitor untuk fokus kamera / buka TechOS Utility.', 22, 390);
+    }
+    this.screenTexture.needsUpdate = true;
+    this.monitorMode = 'telemetry';
+  }
+
+  drawBsod(reason) {
     if (!this.screenCanvas) return;
     const ctx = this.screenCanvas.getContext('2d');
     const w = this.screenCanvas.width;
     const h = this.screenCanvas.height;
-    const values = this.diag.values;
-    const running = this.diag.phase === 'running';
-    const status = running ? 'POST…' : this.diag.status;
-    const good = status === 'SYSTEM HEALTHY';
-    ctx.fillStyle = '#0a1110';
+    ctx.fillStyle = '#0b3c8c';
     ctx.fillRect(0, 0, w, h);
-    // faint scanline grid
-    ctx.strokeStyle = 'rgba(90, 230, 190, .10)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 0; y < h; y += 32) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#6ee7d4';
-    ctx.font = '800 15px "Nunito", sans-serif';
+    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.fillText('WARNET • HARDWARE DIAGNOSTIC', 22, 30);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(110, 231, 212, .55)';
-    ctx.fillText('PSU / MB / GPU', w - 22, 30);
-    ctx.textAlign = 'left';
-    ctx.font = '800 30px "Baloo 2", "Nunito", sans-serif';
-    ctx.fillStyle = good ? '#6ee7a8' : status === 'NO POWER' ? '#ff8a72' : '#ffc15c';
-    ctx.fillText(status, 22, 76);
-    // rail traces
-    const railY = [112, 156, 200];
-    const labels = ['+12V', '+5V', '+3.3V'];
-    const vals = values ? [values.v12, values.v5, values.v33] : [0, 0, 0];
-    const nominal = [12, 5, 3.3];
-    for (let i = 0; i < 3; i += 1) {
-      const y = railY[i];
-      ctx.strokeStyle = 'rgba(110, 231, 212, .18)';
-      ctx.beginPath();
-      ctx.moveTo(130, y);
-      ctx.lineTo(w - 150, y);
-      ctx.stroke();
-      const ratio = nominal[i] ? clampNum(vals[i] / nominal[i], 0, 1.05) : 0;
-      const barW = 250 * ratio;
-      ctx.fillStyle = vals[i] > 0 ? (ratio > 0.94 ? '#6ee7d4' : '#ffc15c') : '#ff8a72';
-      ctx.fillRect(130, y - 7, Math.max(2, barW), 14);
-      ctx.fillStyle = '#d7fff5';
-      ctx.font = '800 14px "Nunito", sans-serif';
-      ctx.fillText(labels[i], 22, y + 5);
-      ctx.textAlign = 'right';
-      ctx.fillText(values && vals[i] > 0 ? `${vals[i].toFixed(2)} V` : '0.00 V', w - 22, y + 5);
-      ctx.textAlign = 'left';
-    }
-    // load trace
-    ctx.strokeStyle = running ? '#ffc15c' : good ? '#6ee7d4' : '#ff8a72';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let x = 0; x < w - 44; x += 8) {
-      const t = x * 0.05 + performance.now() * 0.002;
-      const amp = running ? 10 : good ? 4 : 18;
-      const y = 258 + Math.sin(t) * amp + Math.sin(t * 2.7) * amp * 0.4;
-      if (x === 0) ctx.moveTo(22 + x, y); else ctx.lineTo(22 + x, y);
-    }
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(110, 231, 212, .72)';
-    ctx.font = '700 13px "Nunito", sans-serif';
-    const tempText = values && values.v12 > 0
-      ? `IDLE ${values.idle.toFixed(1)}°C   LOAD ${values.load.toFixed(1)}°C   DRAW ${values.loadW}W / ${values.capacity}W (${values.ratio}%)`
-      : 'RAIL OFFLINE • PERIKSA PSU DAN KABEL';
-    ctx.fillText(tempText, 22, 326);
-    ctx.fillStyle = 'rgba(110, 231, 212, .42)';
+    ctx.font = '800 52px "Nunito", sans-serif';
+    ctx.fillText(':(', 34, 96);
+    ctx.font = '700 20px "Nunito", sans-serif';
+    ctx.fillText('WARNET TECHOS ran into a problem.', 34, 146);
+    ctx.font = '500 14px "Nunito", sans-serif';
+    ctx.fillText('The PC was shut down to prevent damage to the hardware.', 34, 178);
+    const hints = {
+      PSU_NOT_INSTALLED: 'Pemasangan belum selesai: PSU belum terpasang.',
+      CPU_COOLER_MISSING: 'Pasang CPU cooler sebelum menjalankan stress test.',
+      THERMAL_PASTE_MISSING: 'Oleskan thermal paste ke CPU sebelum uji beban.',
+      PSU_WATTAGE_EXCEEDED: 'PSU tidak sanggup menanggung wattage beban puncak.',
+    };
+    ctx.fillStyle = '#cfe0ff';
     ctx.font = '700 12px "Nunito", sans-serif';
-    ctx.fillText('Tekan Complete Repair hanya saat status SYSTEM HEALTHY.', 22, 372);
+    ctx.fillText('What failed:', 34, 220);
+    ctx.fillText(reason, 34, 240);
+    ctx.fillText(hints[reason] || 'Periksa kembali komponen dan ulangi POST.', 34, 266);
+    ctx.font = '500 12px "Nunito", sans-serif';
+    ctx.fillText('STOP CODE: 0x0000BEEF · TECHOS_THERMAL_OR_POWER', 34, 314);
+    ctx.fillText('Klik monitor untuk fokus kamera. Perbaiki komponen lalu ulangi.', 34, 352);
     this.screenTexture.needsUpdate = true;
-    this.monitorMode = 'diag';
+    this.monitorMode = 'bsod';
+  }
+
+  drawDiagScreen() {
+    this.drawMonitorTelemetry();
   }
 
   setCameraPreset(name) {
@@ -645,6 +861,19 @@ export class Workbench3D {
     const distance = clampNum(2.4 + size * 1.5, 2.4, 4.6);
     const toPosition = center.clone().addScaledVector(direction, distance);
     this.flyCamera(toPosition, center, 0.58);
+    audio.play('click');
+  }
+
+  focusMonitor() {
+    if (!this.monitorScreen || !this.controls) return;
+    const box = new THREE.Box3().setFromObject(this.monitorScreen);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() < 0.0001) direction.set(0.35, 0.18, 1);
+    direction.normalize();
+    this.flyCamera(center.clone().addScaledVector(direction, 1.15), center, 0.68);
+    this.monitorFocused = true;
     audio.play('click');
   }
 
@@ -1809,7 +2038,7 @@ export class Workbench3D {
   /* ---------------- bench monitor ---------------- */
   buildMonitor() {
     const group = new THREE.Group();
-    group.position.set(-1.62, 0.92, -0.42);
+    group.position.set(-0.98, 0.92, -0.32);
     group.rotation.y = 0.31;
     this.root.add(group);
     const standMat = this.mat(PALETTE.cream, { roughness: 0.52 });
@@ -1912,6 +2141,25 @@ export class Workbench3D {
     if (this.dom.dustWrap) this.dom.dustWrap.hidden = true;
     this.tweens = [];
     this.dom.toast?.classList.remove('show');
+    this.closeTechOS();
+    const softwareTypes = job.mode === 'repair'
+      ? [...new Set(job.station.faults.filter((fault) => isSoftwareFaultType(fault.type)).map((fault) => fault.type))]
+      : [];
+    // Full TechOS toolkit on every software job; only the fault-matched utilities gate completion.
+    this.softwareTasks = softwareTypes.length
+      ? Object.entries(SOFTWARE_TASKS).map(([type, def]) => ({
+        type, ...def, required: softwareTypes.includes(type), done: false, busy: false, progress: 0,
+      }))
+      : [];
+    this.softwareJob = null;
+    this.softwareUiClock = 0;
+    this.monitorLogs = [];
+    this.monitorLogClock = 0;
+    this.monitorBootIndex = 0;
+    this.monitorDiagIndex = 0;
+    this.telemetryClock = 0;
+    this.tempHistory = [];
+    this.monitorFocused = false;
     this.steps = job.mode === 'repair' ? this.makeRepairSteps(job.station) : this.makeBuildSteps(job.order);
     if (!this.steps.length) {
       this.showToast('Tidak ada pekerjaan.', 'bad');
@@ -1956,7 +2204,15 @@ export class Workbench3D {
     order.forEach((type) => {
       if (types.has(type) && defs[type]) steps.push({ ...defs[type], type });
     });
-    if (!steps.length) steps.push({ ...defs.dust, type: 'dust' });
+    if (this.softwareTasks.length) {
+      const required = this.softwareTasks.filter((task) => task.required).length;
+      steps.push({
+        key: 'monitor', tool: null, action: 'software', type: 'software',
+        label: `TechOS Utility · ${required} tugas software wajib`,
+        hint: 'Klik monitor 3D di kiri meja untuk membuka TechOS Utility, lalu jalankan semua utilitas wajib.',
+      });
+    }
+    if (!steps.length && !this.softwareTasks.length) steps.push({ ...defs.dust, type: 'dust' });
     steps.push({
       key: 'post', tool: 'power', action: 'post', label: 'Jalankan POST test', hint: 'Pilih Tes Daya, lalu tekan tombol POST Test untuk cek boot.', type: 'post',
     });
@@ -1978,6 +2234,96 @@ export class Workbench3D {
       { key: 'cable', cable: 'front', tool: 'cable', action: 'install-cable', label: 'Kabel Front Panel', hint: '4/4 Front Panel: Klik Tombol Power Casing → Pin Bawah Motherboard.' },
       { key: 'post', tool: 'power', action: 'post', label: `POST + stress test 10 detik`, hint: 'Pilih Tes Daya, lalu POST Test dan Stress 10s.' },
     ];
+  }
+
+  softwareReady() {
+    return this.softwareTasks.filter((task) => task.required).every((task) => task.done);
+  }
+
+  renderTechOS() {
+    if (!this.dom.techosList) return;
+    this.dom.techosList.innerHTML = this.softwareTasks.map((task) => {
+      const running = this.softwareJob?.task === task;
+      const status = task.done ? '✓ Selesai' : running ? `${Math.round(task.progress)}%` : task.action;
+      return `
+        <article class="techos-task ${task.done ? 'is-done' : ''} ${running ? 'is-running' : ''} ${task.required ? '' : 'is-optional'}">
+          <div class="techos-copy">
+            <strong>${task.icon} ${task.title}${task.required ? '' : ' <em>opsional</em>'}</strong>
+            <span>${task.desc}</span>
+            ${running ? `<div class="techos-progress"><i style="width:${Math.round(task.progress)}%"></i></div>` : ''}
+          </div>
+          <button class="btn ${task.done ? 'btn-soft' : 'btn-mint'}" type="button" data-techos-task="${task.type}" ${task.done || running || this.softwareJob ? 'disabled' : ''}>${status}</button>
+        </article>`;
+    }).join('');
+  }
+
+  openTechOS() {
+    if (!this.softwareTasks.length) {
+      this.showToast('Monitor fokus. Job ini tidak butuh perbaikan software.', '');
+      return;
+    }
+    this.renderTechOS();
+    if (this.dom.techos) this.dom.techos.hidden = false;
+    if (this.dom.techosNote) {
+      this.dom.techosNote.textContent = this.softwareReady()
+        ? 'Semua tugas software wajib selesai. Lanjutkan POST dan diagnostic hardware.'
+        : 'Jalankan semua utilitas wajib. Complete Repair terkunci sampai TechOS bersih.';
+    }
+    audio.play('click');
+  }
+
+  closeTechOS() {
+    if (this.dom.techos) this.dom.techos.hidden = true;
+  }
+
+  runSoftwareTask(type) {
+    if (this.softwareJob || this.completed) return;
+    const task = this.softwareTasks.find((entry) => entry.type === type);
+    if (!task || task.done) return;
+    task.busy = true;
+    task.progress = 0;
+    this.softwareJob = { task, elapsed: 0, duration: 1.4 };
+    this.renderTechOS();
+    if (this.dom.techosNote) this.dom.techosNote.textContent = `${task.title} berjalan…`;
+    audio.play('click');
+  }
+
+  updateSoftwareJob(dt) {
+    const job = this.softwareJob;
+    if (!job) return;
+    job.elapsed += dt;
+    job.task.progress = clampNum((job.elapsed / job.duration) * 100, 0, 100);
+    this.softwareUiClock += dt;
+    if (this.softwareUiClock >= 0.12) {
+      this.softwareUiClock = 0;
+      this.renderTechOS();
+      if (this.dom.techosNote) this.dom.techosNote.textContent = `${job.task.title} · ${Math.round(job.task.progress)}%`;
+    }
+    if (job.task.progress < 100) return;
+    job.task.done = true;
+    job.task.busy = false;
+    job.task.progress = 100;
+    this.softwareJob = null;
+    this.renderTechOS();
+    audio.play('post');
+    if (this.softwareReady()) {
+      if (this.dom.techosNote) this.dom.techosNote.textContent = 'TechOS bersih. Software wajib siap diverifikasi lewat POST.';
+      this.showToast('Semua tugas software selesai. Lanjutkan POST & diagnostic.', 'good');
+      this.maybeSkipSoftwareStep();
+    } else if (this.dom.techosNote) {
+      this.dom.techosNote.textContent = 'Satu tugas selesai. Jalankan utilitas berikutnya.';
+    }
+  }
+
+  maybeSkipSoftwareStep() {
+    let advanced = false;
+    while (this.steps[this.stepIndex]?.action === 'software' && this.softwareReady()) {
+      this.stepIndex += 1;
+      advanced = true;
+    }
+    if (!advanced) return;
+    this.updateUI();
+    this.refreshStepVisual();
   }
 
   setupBuild(order) {
@@ -2088,7 +2434,7 @@ export class Workbench3D {
     } else {
       const order = this.job.order;
       this.dom.title.textContent = `Rakit PC • ${order.title}`;
-      this.dom.job.textContent = `${order.customer} · target ${order.target} · budget Rp ${order.budget} juta · upah ${formatRp(order.payout)}.`;
+      this.dom.job.textContent = `${order.customer} · target ${order.target} · budget Rp ${order.budget} juta · upah ${formatRp(buildLaborCost(order))}.`;
     }
     if (this.dom.result) this.dom.result.textContent = '';
   }
@@ -2169,6 +2515,7 @@ export class Workbench3D {
       else if (this.busy) hint = 'Menyelesaikan langkah…';
       else if (this.postPassed && this.mode === 'build') hint = 'POST OK! Klik tombol Stress 10s untuk menyelesaikan pesanan.';
       else if (this.postPassed && this.mode === 'repair') hint = 'POST OK! Klik Power On / Run Stress Test sampai diagnostic SYSTEM HEALTHY, lalu Complete Repair.';
+      else if (step?.action === 'software') hint = 'Klik monitor 3D di kiri meja untuk membuka TechOS Utility dan bereskan semua tugas software.';
       else if (isPostStep && this.currentTool !== 'power') hint = 'Pilih Tes Daya dulu, lalu tekan tombol POST Test.';
       else if (isPostStep) hint = 'Tes Daya siap. Klik tombol POST Test.';
       else if (!step) hint = 'Pilih pekerjaan.';
@@ -2435,7 +2782,13 @@ export class Workbench3D {
     this.busy = true;
     this.testingPost = true;
     this.postClock = 1.55;
+    this.monitorLogs = [];
+    this.monitorLogClock = 0;
+    this.monitorBootIndex = 0;
+    this.tempHistory = [];
+    this.pushMonitorLog('POST start · BIOS handshake');
     this.setScreen('boot', 'Memeriksa memori…\nMemeriksa CPU…\nMemeriksa GPU…\nMenyala…');
+    this.drawMonitorTelemetry();
     audio.play('post');
     this.updateUI();
   }
@@ -2471,7 +2824,13 @@ export class Workbench3D {
     this.benchPercent = 0;
     this.busy = true;
     this.setFanSpeed(7);
+    this.monitorLogs = [];
+    this.monitorLogClock = 0;
+    this.tempHistory = [];
+    this.monitorDiagIndex = 0;
+    this.pushMonitorLog('Stress test start · 10 second burn-in');
     this.setScreen('stress', 'Uji beban CPU + GPU\n10 detik\n\nJangan sentuh kabel…');
+    this.drawMonitorTelemetry();
     this.showToast('Stress test dimulai. Tahan 10 detik!', '');
     this.updateUI();
     audio.play('ratchet');
@@ -2630,6 +2989,16 @@ export class Workbench3D {
     this.clearStepHighlight();
     const step = this.steps[this.stepIndex];
     if (!step || this.completed || step.action === 'post') return;
+    if (step.action === 'software') {
+      const badge = this.dom.stepBadge;
+      if (badge) {
+        badge.textContent = 'TechOS Utility · klik layar monitor';
+        badge.hidden = false;
+        badge.style.opacity = '1';
+      }
+      this.badgeAnchor = this.monitorScreen || null;
+      return;
+    }
     const visual = this.stepVisual(step);
     if (!visual) return;
     this.applyStepHighlight(visual.meshes);
@@ -2709,6 +3078,7 @@ export class Workbench3D {
       this.pointer.startY = event.clientY;
       this.pointer.x = event.clientX;
       this.pointer.y = event.clientY;
+      this.pointer.monitorHit = this.monitorHitAt(event);
       const hit = hoverAt(event);
       this.pointer.hitPart = Boolean(hit);
       if (hit && hit.key === 'dust' && this.steps[this.stepIndex]?.action === 'fix-dust' && this.currentTool === 'air') {
@@ -2748,8 +3118,14 @@ export class Workbench3D {
       this.dustDragging = false;
       try { canvas.releasePointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
       const shouldPick = this.pointer.hitPart && !this.pointer.dragged && !wasDust;
+      const shouldFocusMonitor = this.pointer.monitorHit && !this.pointer.dragged && !wasDust;
       this.pointer.hitPart = false;
+      this.pointer.monitorHit = false;
       releaseLock();
+      if (shouldFocusMonitor) {
+        this.focusMonitor();
+        if (this.softwareTasks.length) this.openTechOS();
+      }
       if (shouldPick) {
         // Short delay lets a double-click focus the camera without also firing the pick twice.
         const point = { clientX: event.clientX, clientY: event.clientY };
@@ -2764,6 +3140,7 @@ export class Workbench3D {
     bind(canvas, 'pointercancel', () => {
       this.pointer.down = false;
       this.pointer.hitPart = false;
+      this.pointer.monitorHit = false;
       this.dustDragging = false;
       releaseLock();
     });
@@ -2773,6 +3150,10 @@ export class Workbench3D {
     bind(canvas, 'dblclick', (event) => {
       window.clearTimeout(this.pickTimer);
       this.pickTimer = null;
+      if (this.monitorHitAt(event)) {
+        this.focusMonitor();
+        return;
+      }
       const hit = hoverAt(event);
       if (hit) this.focusPart(hit.object);
     });
@@ -2801,6 +3182,14 @@ export class Workbench3D {
     }
     if (this.dom.diagRun) bind(this.dom.diagRun, 'click', () => this.runDiagnostic());
     if (this.dom.diagComplete) bind(this.dom.diagComplete, 'click', () => this.completeRepair());
+    if (this.dom.techosList) {
+      bind(this.dom.techosList, 'click', (event) => {
+        const button = event.target.closest?.('[data-techos-task]');
+        if (button) this.runSoftwareTask(button.dataset.techosTask);
+      });
+    }
+    const techosClose = document.getElementById('wb-techos-close');
+    if (techosClose) bind(techosClose, 'click', () => this.closeTechOS());
   }
 
   resize() {
@@ -2856,6 +3245,8 @@ export class Workbench3D {
       this.guideLine.material.opacity = 0.5 + Math.abs(Math.sin(now * 2.4)) * 0.45;
     }
     this.updateStepBadge();
+    this.updateSoftwareJob(dt);
+    this.maybeSkipSoftwareStep();
 
     if (this.testingPost && this.postClock > 0) {
       this.postClock -= dt;
@@ -2870,7 +3261,7 @@ export class Workbench3D {
         this.drawDiagScreen();
       }
       if (this.diag.elapsed >= this.diag.duration) this.finishDiagnostic();
-    } else if (this.diag.phase === 'result' && this.mode === 'repair') {
+    } else if (this.diag.phase === 'result' && this.mode === 'repair' && !this.completed) {
       this.diag.tick += dt;
       if (this.diag.tick >= 0.5) {
         this.diag.tick = 0;
@@ -2885,6 +3276,30 @@ export class Workbench3D {
       if (this.dom.benchBar) this.dom.benchBar.style.width = `${this.benchPercent}%`;
       if (this.dom.benchScore) this.dom.benchScore.textContent = `${Math.round(this.benchPercent)}%`;
       if (this.stress.elapsed >= this.stress.duration) this.finishBuild();
+    }
+
+    const monitoring = this.testingPost || this.diag.phase === 'running' || Boolean(this.stress);
+    if (monitoring) {
+      this.monitorLogClock += dt;
+      const interval = this.testingPost ? 0.28 : this.stress ? 1.1 : 0.38;
+      if (this.monitorLogClock >= interval) {
+        this.monitorLogClock = 0;
+        if (this.testingPost && this.monitorBootIndex < this.bootLogs.length) {
+          this.pushMonitorLog(this.bootLogs[this.monitorBootIndex]);
+          this.monitorBootIndex += 1;
+        } else if (this.stress) {
+          this.pushMonitorLog(this.stressLogs[this.monitorDiagIndex % this.stressLogs.length]);
+          this.monitorDiagIndex += 1;
+        } else {
+          this.pushMonitorLog(this.diagLogs[this.monitorDiagIndex % this.diagLogs.length]);
+          this.monitorDiagIndex += 1;
+        }
+      }
+      this.telemetryClock += dt;
+      if (this.telemetryClock >= 0.12) {
+        this.telemetryClock = 0;
+        this.drawMonitorTelemetry();
+      }
     }
   }
 
@@ -2903,6 +3318,16 @@ export class Workbench3D {
 
   addTween(duration, onUpdate, onDone) {
     this.tweens.push({ duration: Math.max(0.01, duration), elapsed: 0, onUpdate, onDone });
+  }
+
+  monitorHitAt(event) {
+    if (!this.monitorScreen || !this.renderer || !this.camera) return false;
+    if (!this.raycaster) this.raycaster = new THREE.Raycaster();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
+    return this.raycaster.intersectObject(this.monitorScreen, false).length > 0;
   }
 
   raycastAt(event, wantedKey = null) {
@@ -2935,7 +3360,7 @@ export class Workbench3D {
   handlePick(event) {
     if (this.completed || this.busy || !this.steps.length) return;
     const step = this.steps[this.stepIndex];
-    if (!step || step.action === 'post') return;
+    if (!step || step.action === 'post' || step.action === 'software') return;
     const hit = this.raycastAt(event, step.key);
     if (!hit) return;
     if (hit.key === step.key) {

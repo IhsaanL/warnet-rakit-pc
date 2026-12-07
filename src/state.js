@@ -43,6 +43,27 @@ export const BASE_PRICES = {
   teh: 800,
 };
 
+/* Cash ledger categories. Extra "Lain" buckets only appear for uncategorized flows. */
+export const LEDGER_INCOME_CATEGORIES = ['Billing Sewa PC', 'Jasa Servis PC', 'Denda Pelanggan'];
+export const LEDGER_EXPENSE_CATEGORIES = ['Tagihan Listrik', 'Belanja Sparepart', 'Kerugian Maling/Kabur'];
+export const LEDGER_LIMIT = 50;
+
+function zeroCategories(categories) {
+  return Object.fromEntries(categories.map((category) => [category, 0]));
+}
+
+function createFinance(day = 1) {
+  return {
+    day,
+    dayIncome: 0,
+    dayExpense: 0,
+    totalIncome: 0,
+    totalExpense: 0,
+    incomeByCategory: zeroCategories(LEDGER_INCOME_CATEGORIES),
+    expenseByCategory: zeroCategories(LEDGER_EXPENSE_CATEGORIES),
+  };
+}
+
 /* Realistic hardware tiers shared by the 3D bench, billing, power, and heat sims. */
 export const HARDWARE_TIERS = {
   budget: {
@@ -103,6 +124,7 @@ export function stationHardware(station) {
 /* Build customers pick hardware that matches their stated budget. */
 export function orderHardwareTier(order) {
   if (!order) return 'budget';
+  if (['budget', 'mid', 'high'].includes(order.tier)) return order.tier;
   const budget = Number(order.budget) || 0;
   if (budget >= 9.5) return 'high';
   if (budget >= 7) return 'mid';
@@ -179,13 +201,23 @@ function makeCustomerLook(gender) {
 }
 
 export const FAULT_TYPES = {
-  dust: { label: 'Kipas berdebu', icon: '🌫️', fee: 880 },
-  paste: { label: 'Pasta kering', icon: '🥵', fee: 1010 },
-  cable: { label: 'Kabel LAN longgar', icon: '🔌', fee: 680 },
-  psu: { label: 'PSU bermasalah', icon: '⚡', fee: 1490 },
-  ram: { label: 'RAM bermasalah', icon: '🧠', fee: 1150 },
-  bsod: { label: 'Blue screen!', icon: '💙', fee: 1280 },
+  dust: { label: 'Kipas berdebu', icon: '🌫️', fee: 120000 },
+  paste: { label: 'Pasta kering', icon: '🥵', fee: 150000 },
+  cable: { label: 'Kabel LAN longgar', icon: '🔌', fee: 140000 },
+  psu: { label: 'PSU bermasalah', icon: '⚡', fee: 240000 },
+  ram: { label: 'RAM bermasalah', icon: '🧠', fee: 190000 },
+  bsod: { label: 'Blue screen!', icon: '💙', fee: 270000 },
+  driver: { label: 'Driver GPU korup', icon: '🧩', fee: 180000, software: true },
+  malware: { label: 'Malware memperlambat PC', icon: '🦠', fee: 160000, software: true },
+  boot: { label: 'Boot record rusak', icon: '💠', fee: 210000, software: true },
+  bloat: { label: 'Bloatware & startup padat', icon: '🧹', fee: 130000, software: true },
 };
+
+const SOFTWARE_FAULT_IDS = new Set(['driver', 'malware', 'boot', 'bloat']);
+
+export function isSoftwareFaultType(type) {
+  return SOFTWARE_FAULT_IDS.has(type);
+}
 
 export const TOURNAMENT = {
   duration: 60,
@@ -329,26 +361,45 @@ export const SHOP_ITEMS = [
 
 const BUILD_TEMPLATES = [
   {
-    id: 'order_1', customer: 'Pak Hendra', emoji: '🧔', title: 'PC Editing Hemat',
-    target: 'Rig Editing', budget: 6.5, payout: 5670, rep: 0.22,
+    id: 'order_1', customer: 'Pak Hendra', emoji: '🧔', title: 'PC Editing Hemat', tier: 'budget',
+    target: 'Rig Editing', budget: 6.5, payout: 4580000, rep: 0.22,
     note: 'Butuh PC stabil untuk edit video ringan. Rapi kabelnya, ya!',
   },
   {
-    id: 'order_2', customer: 'Kak Nadia', emoji: '👩', title: 'PC Gaming RGB',
-    target: 'Rig Gaming', budget: 11, payout: 8640, rep: 0.3,
+    id: 'order_2', customer: 'Kak Nadia', emoji: '👩', title: 'PC Gaming RGB', tier: 'high',
+    target: 'Rig Gaming', budget: 21, payout: 19800000, rep: 0.3,
     note: 'Pengen RGB pastel dan performa kencang buat main game cozy.',
   },
   {
-    id: 'order_3', customer: 'Bang Fikri', emoji: '🧑', title: 'PC Warnet Tangguh',
-    target: 'Rig Warnet', budget: 8, payout: 6885, rep: 0.26,
+    id: 'order_3', customer: 'Bang Fikri', emoji: '🧑', title: 'PC Warnet Tangguh', tier: 'mid',
+    target: 'Rig Warnet', budget: 10.5, payout: 9680000, rep: 0.26,
     note: 'PC buat warnet, harus adem, awet, dan gampang diservis.',
   },
   {
-    id: 'order_4', customer: 'Bu Ratna', emoji: '👩‍🦱', title: 'PC Kasir Toko',
-    target: 'Rig Kantor', budget: 5, payout: 4455, rep: 0.18,
+    id: 'order_4', customer: 'Bu Ratna', emoji: '👩‍🦱', title: 'PC Kasir Toko', tier: 'budget',
+    target: 'Rig Kantor', budget: 5, payout: 4580000, rep: 0.18,
     note: 'Yang penting nyala, cepat, dan kabelnya nggak semrawut.',
   },
 ];
+
+const BUILD_LABOR = { budget: 150000, mid: 600000, high: 1100000 };
+const BUILD_PART_CATS = new Set(['CPU', 'GPU', 'RAM', 'PSU', 'Cooler']);
+
+/* Customer budget covers the parts; labor is the player's actual build margin. */
+export function buildPartsCost(order) {
+  const tier = orderHardwareTier(order);
+  return HARDWARE_ITEMS
+    .filter((part) => part.tier === tier && BUILD_PART_CATS.has(part.cat))
+    .reduce((sum, part) => sum + part.price, 0);
+}
+
+export function buildLaborCost(order) {
+  return BUILD_LABOR[orderHardwareTier(order)];
+}
+
+export function buildPayoutFor(order) {
+  return buildPartsCost(order) + buildLaborCost(order);
+}
 
 let orderCounter = 5;
 
@@ -391,12 +442,127 @@ export function defaultState() {
     inventory: {
       customRig: 0, caseFan: 0, aio240: 0, aio360: 0, gpuTriple: 0,
       nvmeHeatsink: 0, ddr5Rgb: 0, psuGold: 0,
+      ...Object.fromEntries(HARDWARE_ITEMS.map((part) => [part.id, 0])),
     },
     tournament: { active: false, remaining: 0, startedAt: 0, lastResult: null },
     alerts: [],
-    buildOrders: BUILD_TEMPLATES.slice(0, 3).map((o) => ({ ...o })),
+    ledger: [],
+    finance: createFinance(1),
+    buildOrders: BUILD_TEMPLATES.slice(0, 3).map((order) => ({ ...order, payout: buildPayoutFor(order) })),
     activeOrderId: null,
     savedAt: Date.now(),
+  };
+}
+
+function normalizeLedger(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry) => entry && typeof entry === 'object' && typeof entry.category === 'string' && Number(entry.amount))
+    .map((entry) => ({
+      at: Number(entry.at) || Date.now(),
+      day: Math.max(1, Math.round(Number(entry.day) || 1)),
+      category: entry.category.slice(0, 40),
+      description: String(entry.description || entry.category).slice(0, 90),
+      amount: Math.round(Number(entry.amount)),
+    }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, LEDGER_LIMIT);
+}
+
+function normalizeFinance(raw, day, ledger) {
+  const fresh = createFinance(day);
+  if (!raw || typeof raw !== 'object') {
+    if (!ledger.length) return fresh;
+    return ledger.reduce((finance, entry) => {
+      const amount = Math.abs(entry.amount);
+      const income = entry.amount > 0;
+      if (income) {
+        finance.totalIncome += amount;
+        finance.incomeByCategory[entry.category] = (finance.incomeByCategory[entry.category] || 0) + amount;
+      } else {
+        finance.totalExpense += amount;
+        finance.expenseByCategory[entry.category] = (finance.expenseByCategory[entry.category] || 0) + amount;
+      }
+      if (entry.day === day) {
+        if (income) finance.dayIncome += amount; else finance.dayExpense += amount;
+      }
+      return finance;
+    }, fresh);
+  }
+  const safe = (value) => Math.max(0, Math.round(Number(value) || 0));
+  fresh.totalIncome = safe(raw.totalIncome);
+  fresh.totalExpense = safe(raw.totalExpense);
+  fresh.day = Math.round(Number(raw.day) || day);
+  fresh.dayIncome = fresh.day === day ? safe(raw.dayIncome) : 0;
+  fresh.dayExpense = fresh.day === day ? safe(raw.dayExpense) : 0;
+  const mergeCategories = (target, source) => {
+    if (!source || typeof source !== 'object') return;
+    Object.entries(source).forEach(([category, value]) => {
+      if (typeof category === 'string' && category.trim()) {
+        target[category] = safe(value);
+      }
+    });
+  };
+  mergeCategories(fresh.incomeByCategory, raw.incomeByCategory);
+  mergeCategories(fresh.expenseByCategory, raw.expenseByCategory);
+  return fresh;
+}
+
+function ensureFinanceDay() {
+  if (!state.finance || typeof state.finance !== 'object') state.finance = createFinance(state.day);
+  if (!Array.isArray(state.ledger)) state.ledger = [];
+  if (state.finance.day !== state.day) {
+    state.finance.day = state.day;
+    state.finance.dayIncome = 0;
+    state.finance.dayExpense = 0;
+  }
+}
+
+export function recordTransaction(category, description, amount) {
+  const value = Math.round(Number(amount) || 0);
+  if (!value) return null;
+  ensureFinanceDay();
+  const finance = state.finance;
+  const income = value > 0;
+  const label = typeof category === 'string' && category.trim()
+    ? category.trim().slice(0, 40)
+    : income ? 'Pemasukan Lain' : 'Pengeluaran Lain';
+  const entry = {
+    at: Date.now(),
+    day: state.day,
+    category: label,
+    description: String(description || label).slice(0, 90),
+    amount: value,
+  };
+  state.ledger.unshift(entry);
+  if (state.ledger.length > LEDGER_LIMIT) state.ledger.length = LEDGER_LIMIT;
+  const absolute = Math.abs(value);
+  if (income) {
+    finance.totalIncome += absolute;
+    finance.dayIncome += absolute;
+    finance.incomeByCategory[label] = (finance.incomeByCategory[label] || 0) + absolute;
+  } else {
+    finance.totalExpense += absolute;
+    finance.dayExpense += absolute;
+    finance.expenseByCategory[label] = (finance.expenseByCategory[label] || 0) + absolute;
+  }
+  return entry;
+}
+
+export function financeSummary() {
+  ensureFinanceDay();
+  const finance = state.finance;
+  return {
+    day: state.day,
+    dayIncome: finance.dayIncome,
+    dayExpense: finance.dayExpense,
+    dayNet: finance.dayIncome - finance.dayExpense,
+    totalIncome: finance.totalIncome,
+    totalExpense: finance.totalExpense,
+    totalNet: finance.totalIncome - finance.totalExpense,
+    incomeByCategory: { ...finance.incomeByCategory },
+    expenseByCategory: { ...finance.expenseByCategory },
+    ledger: state.ledger.slice(0, LEDGER_LIMIT),
   };
 }
 
@@ -430,6 +596,9 @@ function loadGame() {
     merged.expansions = { ...fresh.expansions, ...(parsed.expansions || {}) };
     merged.tournament = { ...fresh.tournament };
     merged.alerts = Array.isArray(parsed.alerts) ? parsed.alerts.slice(0, 12) : [];
+    merged.day = Math.max(1, Math.round(Number(parsed.day) || fresh.day));
+    merged.ledger = normalizeLedger(parsed.ledger);
+    merged.finance = normalizeFinance(parsed.finance, merged.day, merged.ledger);
     const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
     merged.maxPowerWatts = validWatts ? Number(parsed.maxPowerWatts) : POWER_BASE_WATTS;
     merged.powerTripped = false;
@@ -464,8 +633,9 @@ function loadGame() {
       station.minutes = 0;
       station.income = 0;
     });
-    merged.buildOrders = Array.isArray(parsed.buildOrders) && parsed.buildOrders.length
-      ? parsed.buildOrders : fresh.buildOrders;
+    merged.buildOrders = (Array.isArray(parsed.buildOrders) && parsed.buildOrders.length
+      ? parsed.buildOrders : fresh.buildOrders)
+      .map((order) => ({ ...order, payout: buildPayoutFor(order) }));
     merged.activeOrderId = null;
     const idleFor = Date.now() - (Number(parsed.savedAt) || 0);
     if (idleFor > 15 * 60 * 1000) {
@@ -506,14 +676,32 @@ export function formatRupiah(value) {
   return `Rp ${rounded.toLocaleString('id-ID')}`;
 }
 
-export function addCash(value) {
-  state.cash = Math.max(0, state.cash + value);
-  if (value > 0) state.totalEarned += value;
+export function addCash(value, meta = null) {
+  const delta = Math.round(Number(value) || 0);
+  if (!delta) return 0;
+  const before = state.cash;
+  state.cash = Math.max(0, state.cash + delta);
+  const actual = Math.round(state.cash - before);
+  if (actual > 0) state.totalEarned += actual;
+  if (actual) {
+    recordTransaction(
+      meta?.category || (actual > 0 ? 'Pemasukan Lain' : 'Pengeluaran Lain'),
+      meta?.description || 'Transaksi kas',
+      actual,
+    );
+  }
+  return actual;
 }
 
-export function spendCash(value) {
-  if (state.cash < value) return false;
-  state.cash -= value;
+export function spendCash(value, meta = null) {
+  const amount = Math.round(Number(value) || 0);
+  if (amount <= 0 || state.cash < amount) return false;
+  state.cash -= amount;
+  recordTransaction(
+    meta?.category || 'Pengeluaran Lain',
+    meta?.description || 'Transaksi kas',
+    -amount,
+  );
   return true;
 }
 
@@ -529,6 +717,10 @@ export function hourlyRate(station) {
   if (station.customRig) base = Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
   return base;
 }
+
+/* Commercial tariff, 12 operating hours per in-game day. */
+export const ELECTRICITY_TARIFF = 2000;
+export const OPERATING_HOURS = 12;
 
 export function decorVisible(key) {
   return Boolean(state.upgrades[key]) && !state.decorOff?.[key];
@@ -552,7 +744,7 @@ export function currentWatts() {
 }
 
 export function dailyElectricityBill() {
-  return Math.round(currentWatts() * 4.5);
+  return Math.round((currentWatts() / 1000) * OPERATING_HOURS * ELECTRICITY_TARIFF);
 }
 
 export function nextPowerStep() {
@@ -668,20 +860,43 @@ export function leaveStation(station, mood = 'happy') {
   }
 }
 
-export function rollFault(station) {
-  if (!stationIsActive(station) || station.faults.length || !station.customer) return null;
-  const pool = ['dust', 'dust', 'cable', 'paste', 'bsod'];
-  if (station.tier === 'vip' || Math.random() < 0.35) pool.push('psu', 'ram');
-  const type = pool[Math.floor(Math.random() * pool.length)];
+function faultFee(station, base) {
+  const tier = stationHardwareTier(station);
+  const multiplier = tier === 'high' ? 1.8 : tier === 'mid' ? 1.4 : 1;
+  return Math.round(base * multiplier);
+}
+
+function makeFault(type, station) {
   const template = FAULT_TYPES[type];
-  const fault = {
+  if (!template) return null;
+  return {
     type,
     label: template.label,
     icon: template.icon,
-    fee: Math.round(template.fee * (station.tier === 'vip' ? 1.35 : 1)),
+    fee: faultFee(station, template.fee),
+    software: Boolean(template.software),
     startedAt: Date.now(),
   };
+}
+
+export function rollFault(station) {
+  if (!stationIsActive(station) || station.faults.length || !station.customer) return null;
+  const hardwarePool = ['dust', 'dust', 'cable', 'paste', 'bsod'];
+  if (station.tier === 'vip' || Math.random() < 0.35) hardwarePool.push('psu', 'ram');
+  const softwarePool = ['driver', 'malware', 'boot', 'bloat'];
+  const softwareJob = Math.random() < 0.45;
+  const pool = softwareJob ? softwarePool : hardwarePool;
+  const type = pool[Math.floor(Math.random() * pool.length)];
+  const fault = makeFault(type, station);
   station.faults.push(fault);
+  // Hybrid jobs mix one software task into a hardware fault (or vice versa).
+  if (Math.random() < 0.35) {
+    const secondaryPool = softwareJob ? hardwarePool : softwarePool;
+    const secondaryType = secondaryPool[Math.floor(Math.random() * secondaryPool.length)];
+    if (secondaryType !== type && !station.faults.some((entry) => entry.type === secondaryType)) {
+      station.faults.push(makeFault(secondaryType, station));
+    }
+  }
   if (fault.type !== 'dust') station.customer.happiness = Math.max(5, station.customer.happiness - 8);
   return fault;
 }
@@ -699,7 +914,7 @@ export function repairStation(stationId, faultType = null) {
     : [];
   station.condition = Math.min(100, station.condition + 12);
   state.repairsDone += 1;
-  return { station, fee: fee || 500 };
+  return { station, fee: fee || 120000 };
 }
 
 export function upgradeCondition(stationId) {
@@ -726,7 +941,7 @@ export function buyFurnitureItem(itemId) {
     }
     if (station.owned) return { ok: false, message: 'Meja & kursi bilik ini sudah terpasang.' };
     if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk meja & kursi.' };
-    spendCash(item.price);
+    spendCash(item.price, { category: 'Pengeluaran Lain', description: item.name });
     station.owned = true;
     station.condition = Math.max(station.condition, 70);
     saveGame();
@@ -736,7 +951,7 @@ export function buyFurnitureItem(itemId) {
     const next = nextPowerStep();
     if (!next) return { ok: false, message: 'Daya listrik sudah maksimal 5500W.' };
     if (state.cash < next.price) return { ok: false, message: 'Uang belum cukup untuk upgrade daya PLN.' };
-    spendCash(next.price);
+    spendCash(next.price, { category: 'Pengeluaran Lain', description: `Daya PLN ${next.watts}W` });
     state.maxPowerWatts = next.watts;
     state.powerTripped = false;
     saveGame();
@@ -745,7 +960,7 @@ export function buyFurnitureItem(itemId) {
   if (item.special === 'router') {
     if (state.router.owned) return { ok: false, message: 'Router Wi-Fi sudah terpasang.' };
     if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk router.' };
-    spendCash(item.price);
+    spendCash(item.price, { category: 'Pengeluaran Lain', description: item.name });
     state.router.owned = true;
     state.router.online = true;
     saveGame();
@@ -758,7 +973,7 @@ export function buyFurnitureItem(itemId) {
       return { ok: false, message: 'Akuisisi Ruko Sebelah dulu, baru bangun lantai 2.' };
     }
     if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk ekspansi ruko.' };
-    spendCash(item.price);
+    spendCash(item.price, { category: 'Pengeluaran Lain', description: item.name });
     state.expansions[key] = true;
     saveGame();
     return {
@@ -771,7 +986,7 @@ export function buyFurnitureItem(itemId) {
   const upgradeKey = item.upgrade || item.id;
   if (state.upgrades[upgradeKey]) return { ok: false, message: 'Furniture ini sudah terpasang.' };
   if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk furniture ini.' };
-  spendCash(item.price);
+  spendCash(item.price, { category: 'Pengeluaran Lain', description: item.name });
   state.upgrades[upgradeKey] = true;
   saveGame();
   return { ok: true, message: `${item.name} terpasang. Ruko makin nyaman!` };
@@ -787,7 +1002,7 @@ export function installBoothPC(stationId) {
   if (station.hasPC) return { ok: false, message: 'PC sudah terpasang di bilik ini.' };
   const price = station.pcPrice || 900000;
   if (state.cash < price) return { ok: false, message: 'Uang belum cukup untuk merakit PC bilik.' };
-  spendCash(price);
+  spendCash(price, { category: 'Pengeluaran Lain', description: `Rakit PC ${station.name}` });
   station.hasPC = true;
   station.condition = Math.max(82, station.condition || 0);
   saveGame();
@@ -871,7 +1086,7 @@ export function hireStaff(staffId) {
   if (!type) return { ok: false, message: 'Karyawan tidak ditemukan.' };
   if (state.staff[staffId]) return { ok: false, message: `${type.name} sudah bekerja di sini.` };
   if (state.cash < type.fee) return { ok: false, message: 'Uang belum cukup untuk biaya rekrut.' };
-  spendCash(type.fee);
+  spendCash(type.fee, { category: 'Pengeluaran Lain', description: `Rekrut ${type.name}` });
   state.staff[staffId] = true;
   saveGame();
   return { ok: true, message: `${type.name} resmi bergabung. Gaji ${formatRupiah(type.wage)}/hari.` };
@@ -890,7 +1105,10 @@ export function buyShopItem(itemId) {
   if (!item) return { ok: false, message: 'Barang tidak ditemukan.' };
   if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup. Servis atau tarik pelanggan dulu!' };
   if (!item.repeat && state.upgrades[itemId]) return { ok: false, message: 'Upgrade ini sudah terpasang.' };
-  state.cash -= item.price;
+  spendCash(item.price, {
+    category: item.kind === 'hardware' ? 'Belanja Sparepart' : 'Pengeluaran Lain',
+    description: item.name,
+  });
   if (state.upgrades[itemId] !== undefined) {
     state.upgrades[itemId] = true;
   } else if (itemId === 'customRig') {
@@ -908,7 +1126,7 @@ export function buyHardwarePart(partId) {
   const part = HARDWARE_ITEMS.find((entry) => entry.id === partId);
   if (!part) return { ok: false, message: 'Sparepart tidak ditemukan.' };
   if (state.cash < part.price) return { ok: false, message: 'Kas belum cukup untuk sparepart ini.' };
-  state.cash -= part.price;
+  spendCash(part.price, { category: 'Belanja Sparepart', description: part.name });
   state.inventory[part.id] = (state.inventory[part.id] || 0) + 1;
   saveGame();
   return { ok: true, message: `${part.name} masuk inventaris.` };
@@ -929,7 +1147,7 @@ export function ensureBuildOrders() {
       ...template,
       id: `order_${Date.now()}_${orderCounter}`,
       customer: CUSTOMER_NAMES[(orderCounter * 3) % CUSTOMER_NAMES.length],
-      payout: Math.round(template.payout * (1 + Math.random() * 0.25)),
+      payout: buildPayoutFor(template),
     });
   }
   state.buildOrders = available;
@@ -940,15 +1158,19 @@ export function completeBuildOrder(orderId, quality = 1) {
   const index = state.buildOrders.findIndex((order) => order.id === orderId);
   if (index < 0) return null;
   const order = state.buildOrders[index];
-  const payout = Math.round(order.payout * Math.max(0.6, Math.min(1.2, quality)));
-  addCash(payout);
+  const qualityFactor = Math.max(0.6, Math.min(1.2, quality));
+  const parts = buildPartsCost(order);
+  const labor = Math.round(buildLaborCost(order) * qualityFactor);
+  const payout = parts + labor;
+  addCash(parts, { category: 'Pemasukan Lain', description: `Reimbursement sparepart · ${order.title}` });
+  addCash(labor, { category: 'Jasa Servis PC', description: `Upah rakit · ${order.title}` });
   state.reputation = Math.min(5, state.reputation + order.rep);
   state.buildsDone += 1;
   state.activeOrderId = null;
   state.buildOrders.splice(index, 1);
   ensureBuildOrders();
   saveGame();
-  return { order, payout };
+  return { order, payout, parts, labor };
 }
 
 export function acceptBuildOrder(orderId) {
@@ -965,13 +1187,17 @@ export function cancelActiveOrder() {
 export function settleCustomer(station, satisfaction) {
   const customer = station.customer;
   if (!customer) return 0;
+  const bill = Math.round(station.income || 0);
+  if (bill > 0) {
+    recordTransaction('Billing Sewa PC', `${customer.name} · ${station.name}`, bill);
+  }
   const perfFactor = 1 + stationHardware(station).performanceScore / 800;
   const tipRate = (station.customRig ? 0.18 : 0.12) * perfFactor;
   const tip = satisfaction > 80
     ? Math.round(station.income * tipRate * priceFairness(station))
     : 0;
   const bonus = tip + (customer.orderServed ? 120 : 0);
-  addCash(bonus);
+  addCash(bonus, { category: 'Billing Sewa PC', description: `Tip & pesanan · ${customer.name}` });
   leaveStation(station, satisfaction > 30 ? 'happy' : 'sad');
   saveGame();
   return bonus;
@@ -979,12 +1205,13 @@ export function settleCustomer(station, satisfaction) {
 
 export function nextDay() {
   state.day += 1;
+  ensureFinanceDay();
   const bonus = state.reputation >= 4 ? 900 : 450;
-  addCash(bonus);
+  addCash(bonus, { category: 'Pemasukan Lain', description: `Bonus reputasi hari ${state.day}` });
   const wages = dailyWages();
-  if (wages > 0) state.cash = Math.max(0, state.cash - wages);
+  if (wages > 0) addCash(-wages, { category: 'Pengeluaran Lain', description: `Gaji karyawan hari ${state.day}` });
   const power = dailyElectricityBill();
-  state.cash = Math.max(0, state.cash - power);
+  addCash(-power, { category: 'Tagihan Listrik', description: `Listrik hari ${state.day}` });
   saveGame();
   return { bonus, wages, power };
 }

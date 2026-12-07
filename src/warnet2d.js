@@ -4,7 +4,7 @@ import {
   settleCustomer, rollFault, saveGame, stationIsActive, comfortRating,
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
-  tickTournament, GRAPHICS, getGraphicsQuality, logAlert,
+  tickTournament, GRAPHICS, getGraphicsQuality, logAlert, recordTransaction,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -421,7 +421,9 @@ export class Warnet2D {
           fee: owes,
           start: { x: layout.x + 0.15, y: layout.y + 0.88 }, progress: 0, duration: 4.2, age: 0,
         });
-        addCash(-owes);
+        const bill = Math.round(station.income || 0);
+        if (bill > 0) recordTransaction('Billing Sewa PC', `${customer.name} · ${station.name}`, bill);
+        addCash(-owes, { category: 'Kerugian Maling/Kabur', description: `Kabur tanpa bayar · ${customer.name}` });
         this.addFeed(`💨 ${customer.name} kabur tanpa bayar! Kejar & klik dia!`, 'bad');
         this.notify(`💨 ${customer.name} kabur! Klik dia sebelum keluar pintu.`, 'bad');
         logAlert(`${customer.name} kabur tanpa bayar di ${station.name}`, 'bad');
@@ -546,8 +548,9 @@ export class Warnet2D {
           ev.t = Math.min(1, ev.t + dt / 3.4);
           if (ev.t >= 1) {
             this.chaosEvents.splice(i, 1);
-            const loss = 1400 + Math.round(rand(0, 900));
-            addCash(-loss);
+            const target = state.stations.find((entry) => entry.id === ev.stationId);
+            const loss = Math.round((target ? hourlyRate(target) : 8000) * rand(1.5, 3.4));
+            addCash(-loss, { category: 'Kerugian Maling/Kabur', description: 'Maling lolos membawa uang & spare part' });
             state.reputation = Math.max(1, state.reputation - 0.06);
             this.addFeed(`🕵️ Maling lolos! -${formatRupiah(loss)} & spare part raib.`, 'bad');
             this.notify(`🕵️ Maling kabur! Kehilangan ${formatRupiah(loss)}.`, 'bad');
@@ -613,7 +616,7 @@ export class Warnet2D {
       audio.play('click');
       saveGame();
     } else if (ev.type === 'dash') {
-      addCash(ev.fee);
+      addCash(ev.fee, { category: 'Denda Pelanggan', description: `Tagihan kabur · ${ev.name}` });
       state.reputation = Math.min(5, state.reputation + 0.01);
       this.addFeed(`💰 ${ev.name} tertangkap! Tagihan ${formatRupiah(ev.fee)} dibayar.`, 'cash');
       this.notify(`💰 Tagihan ${formatRupiah(ev.fee)} berhasil ditagih!`, 'cash');
@@ -621,7 +624,7 @@ export class Warnet2D {
       saveGame();
     } else if (ev.type === 'thief') {
       const reward = 250;
-      addCash(reward);
+      addCash(reward, { category: 'Denda Pelanggan', description: 'Bonus tangkap maling' });
       state.reputation = Math.min(5, state.reputation + 0.02);
       this.addFeed(`👮 Maling tertangkap! Bonus keamanan +${formatRupiah(reward)}.`, 'good');
       this.notify('👮 Maling tertangkap sebelum kabur!', 'good');
@@ -994,7 +997,7 @@ export class Warnet2D {
       station.condition = Math.min(100, station.condition + 5);
       state.repairsDone += 1;
       const spareCost = task.senior ? Math.round((fault.fee || 500) * 0.35) : 0;
-      if (spareCost > 0) state.cash = Math.max(0, state.cash - spareCost);
+      if (spareCost > 0) addCash(-spareCost, { category: 'Belanja Sparepart', description: `Spare ${fault.label} · ${station.name}` });
       actor.bubble = task.senior ? 'Beres, bos!' : 'Beres, bos!';
       actor.bubbleTimer = 2.2;
       this.addFeed(
@@ -1222,7 +1225,7 @@ export class Warnet2D {
     if (!customer?.order) return;
     const order = customer.order;
     const bonus = order.reward + (station.customRig ? 80 : 0);
-    addCash(bonus);
+    addCash(bonus, { category: 'Pemasukan Lain', description: `Pesanan ${order.label} · ${customer.name}` });
     customer.order = null;
     customer.orderServed = true;
     customer.happiness = Math.min(100, customer.happiness + 20);

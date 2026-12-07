@@ -9,6 +9,7 @@ import {
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
   GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
   TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
+  financeSummary, buildPartsCost, buildLaborCost,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -247,7 +248,7 @@ function openShop() {
 }
 
 function openWarnetOs(tab = 'billing') {
-  warnetOsTab = ['billing', 'shop', 'security'].includes(tab) ? tab : 'billing';
+  warnetOsTab = ['billing', 'shop', 'security', 'keuangan'].includes(tab) ? tab : 'billing';
   renderWarnetOs();
   openModal(dom.warnetOsModal);
 }
@@ -317,6 +318,61 @@ function renderWarnetOs(message = '') {
     return;
   }
 
+  if (warnetOsTab === 'keuangan') {
+    const summary = financeSummary();
+    const income = Object.entries(summary.incomeByCategory);
+    const expense = Object.entries(summary.expenseByCategory);
+    const maxValue = Math.max(1, ...income.map(([, value]) => value), ...expense.map(([, value]) => value));
+    const barRow = ([label, value], tone) => `
+      <div class="finance-bar-row">
+        <span>${label}</span>
+        <div class="finance-track"><i class="${tone}" style="width:${Math.max(value > 0 ? 3 : 0, Math.round((value / maxValue) * 100))}%"></i></div>
+        <strong class="${tone}">${formatRupiah(value)}</strong>
+      </div>`;
+    const summaryBlock = (title, data) => `
+      <section class="finance-block">
+        <h3>${title}</h3>
+        <div class="finance-stats">
+          <div><span>Pemasukan</span><strong class="in">+${formatRupiah(data.income)}</strong></div>
+          <div><span>Pengeluaran</span><strong class="out">-${formatRupiah(data.expense)}</strong></div>
+          <div><span>Laba Bersih</span><strong class="${data.net >= 0 ? 'in' : 'out'}">${data.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(data.net))}</strong></div>
+        </div>
+      </section>`;
+    dom.warnetOsBody.innerHTML = `
+      <section class="finance-summary">
+        ${summaryBlock(`📅 Hari ${summary.day}`, { income: summary.dayIncome, expense: summary.dayExpense, net: summary.dayNet })}
+        ${summaryBlock('📊 Total Sesi', { income: summary.totalIncome, expense: summary.totalExpense, net: summary.totalNet })}
+      </section>
+      <section class="finance-bars">
+        <div class="finance-bar-col">
+          <h3>📈 Sumber Pemasukan</h3>
+          ${income.map((entry) => barRow(entry, 'in')).join('')}
+        </div>
+        <div class="finance-bar-col">
+          <h3>📉 Pengeluaran</h3>
+          ${expense.map((entry) => barRow(entry, 'out')).join('')}
+        </div>
+      </section>
+      <section class="finance-history">
+        <h3>🧾 Riwayat Terbaru</h3>
+        <div class="ledger-list">
+          ${summary.ledger.length ? summary.ledger.map((entry) => {
+            const positive = entry.amount > 0;
+            const time = new Date(entry.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            return `
+              <article class="ledger-row">
+                <div class="ledger-main">
+                  <strong>${entry.description}</strong>
+                  <span>Hari ${entry.day} · ${time} · ${entry.category}</span>
+                </div>
+                <strong class="ledger-amount ${positive ? 'in' : 'out'}">${positive ? '+' : '-'}${formatRupiah(Math.abs(entry.amount))}</strong>
+              </article>`;
+          }).join('') : '<p class="job-empty">Belum ada transaksi. Selesaikan billing, beli sparepart, atau tagih servis.</p>'}
+        </div>
+      </section>`;
+    return;
+  }
+
   const watts = currentWatts();
   const temp = roomTemperature();
   const overload = watts / Math.max(1, state.maxPowerWatts);
@@ -378,7 +434,7 @@ const lanGame = createLanMinigame({
     if (!stationId) return;
     const info = repairStation(stationId, 'cable');
     if (!info) return;
-    addCash(info.fee);
+    addCash(info.fee, { category: 'Jasa Servis PC', description: `Crimp LAN · ${info.station.name}` });
     state.reputation = Math.min(5, state.reputation + 0.02);
     saveGame();
     refreshHud();
@@ -438,7 +494,7 @@ function renderJobs() {
             <span>
               <strong>${order.title}</strong>
               <small>${order.customer} · target ${order.target} · budget Rp ${order.budget} juta</small>
-              <small>Upah ${formatRupiah(order.payout)} · reputasi +${order.rep.toFixed(2)}</small>
+              <small>Upah ${formatRupiah(buildLaborCost(order))} · sparepart ${formatRupiah(buildPartsCost(order))} · reputasi +${order.rep.toFixed(2)}</small>
             </span>
           </button>`).join('')
       : '<p class="job-empty">Belum ada pesanan. Kembali lagi nanti.</p>';
@@ -580,7 +636,7 @@ function renderStationPanel(station) {
     } else {
       if (condition < 100) {
         addPanelAction('✨ Poles & Tune-up · Rp 650', 'btn-mint', () => {
-          if (!spendCash(650)) {
+          if (!spendCash(650, { category: 'Pengeluaran Lain', description: `Tune-up ${station.name}` })) {
             toast('Uang belum cukup untuk tune-up.', 'bad');
             return;
           }
@@ -936,7 +992,7 @@ function handleJobComplete(result) {
   if (result.mode === 'repair') {
     const info = repairStation(result.stationId);
     if (info) {
-      addCash(info.fee);
+      addCash(info.fee, { category: 'Jasa Servis PC', description: `Servis ${info.station.name}` });
       state.reputation = Math.min(5, state.reputation + 0.035);
       saveGame();
       refreshHud();
