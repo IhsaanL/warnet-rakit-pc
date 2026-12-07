@@ -108,6 +108,10 @@ export class Warnet2D {
     this.particles = [];
     this.floaters = [];
     this.view = { scale: 1, x: 0, y: 0 };
+    this.camera = { zoom: 1, panX: 0, panY: 0 };
+    this.pointer = { down: false, dragging: false, startX: 0, startY: 0, lastX: 0, lastY: 0 };
+    this.chaosEvents = [];
+    this.troubleTimer = rand(30, 55);
     this.feedEl = document.getElementById('event-feed');
     this.statusEl = document.getElementById('floor-status-text');
     this.motes = Array.from({ length: 26 }, () => ({
@@ -125,11 +129,15 @@ export class Warnet2D {
     };
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
+    this.onPointerUp = this.onPointerUp.bind(this);
     this.onPointerLeave = this.onPointerLeave.bind(this);
+    this.onWheel = this.onWheel.bind(this);
     this.resize = this.resize.bind(this);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointerleave', this.onPointerLeave);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.resize);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this.resize);
@@ -146,7 +154,9 @@ export class Warnet2D {
   dispose() {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
+    this.canvas.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('resize', this.resize);
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }
@@ -210,9 +220,52 @@ export class Warnet2D {
     this.view = {
       scale,
       dpr,
+      cssW,
+      cssH,
       x: (cssW - VIEW_W * scale) / 2,
       y: (cssH - VIEW_H * scale) / 2,
     };
+    this.clampCamera();
+  }
+
+  /* Camera: zoom about canvas center, clamped pan. */
+  screenTransform() {
+    const { scale: base, cssW = 1, cssH = 1, x, y } = this.view;
+    const zoom = this.camera.zoom;
+    const scale = base * zoom;
+    return {
+      scale,
+      x: x * zoom + (cssW / 2) * (1 - zoom) + this.camera.panX,
+      y: y * zoom + (cssH / 2) * (1 - zoom) + this.camera.panY,
+    };
+  }
+
+  clampCamera() {
+    const { cssW = 1, cssH = 1 } = this.view;
+    const zoom = this.camera.zoom;
+    const maxX = (cssW * (zoom - 1)) / 2 + 26;
+    const maxY = (cssH * (zoom - 1)) / 2 + 26;
+    this.camera.panX = clamp(this.camera.panX, -maxX, maxX);
+    this.camera.panY = clamp(this.camera.panY, -maxY, maxY);
+  }
+
+  onWheel(event) {
+    event.preventDefault();
+    const dir = event.deltaY > 0 ? -1 : 1;
+    this.camera.zoom = clamp(this.camera.zoom * (dir > 0 ? 1.12 : 0.89), 1, 2.6);
+    this.clampCamera();
+  }
+
+  panBy(dx, dy) {
+    this.camera.panX += dx;
+    this.camera.panY += dy;
+    this.clampCamera();
+  }
+
+  resetCamera() {
+    this.camera.zoom = 1;
+    this.camera.panX = 0;
+    this.camera.panY = 0;
   }
 
   /* ---------------- simulation ---------------- */
@@ -226,6 +279,7 @@ export class Warnet2D {
     this.updateBooths(step);
     this.updateSpawn(step);
     this.updateChaos(step);
+    this.updateTrouble(step);
     this.updateRouter(step);
     this.updateStaff(step);
     this.updatePower(step);
@@ -356,6 +410,29 @@ export class Warnet2D {
 
   departCustomer(station, customer) {
     const satisfied = customer.happiness >= 38;
+    // dine-and-dash: broke/unhappy customer bolts instead of paying
+    const owes = Math.round((station.income || 0) * 0.5);
+    if (!satisfied && owes > 400 && Math.random() < 0.45 && (station.floor || 1) === this.floor) {
+      const layout = this.layoutFor(station);
+      if (layout) {
+        this.chaosEvents.push({
+          type: 'dash', stationId: station.id, name: customer.name,
+          shirt: customer.shirt, skin: customer.skin, hair: customer.hair,
+          fee: owes,
+          start: { x: layout.x + 0.15, y: layout.y + 0.88 }, progress: 0, duration: 4.2, age: 0,
+        });
+        addCash(-owes);
+        this.addFeed(`💨 ${customer.name} kabur tanpa bayar! Kejar & klik dia!`, 'bad');
+        this.notify(`💨 ${customer.name} kabur! Klik dia sebelum keluar pintu.`, 'bad');
+        audio.play('error');
+      }
+      station.customer = null;
+      station.minutes = 0;
+      station.income = 0;
+      state.reputation = Math.max(1, state.reputation - 0.03);
+      saveGame();
+      return;
+    }
     const bonus = settleCustomer(station, customer.happiness);
     this.addFloater(station, bonus > 0 ? `+tip ${formatRupiah(bonus)}` : 'Pulang…', satisfied ? '#2f8d72' : '#b65e4e');
     this.addFeed(
@@ -425,6 +502,252 @@ export class Warnet2D {
     const protection = state.upgrades.ups ? 0.72 : 1;
     const tournamentPressure = state.tournament?.active ? 0.32 : 1;
     this.chaosTimer = rand(22, 38) * protection * tournamentPressure * (decorVisible('ac') ? 0.92 : 1);
+  }
+
+  /* ---------------- troublemaker events ---------------- */
+  updateTrouble(dt) {
+    // advance existing events
+    for (let i = this.chaosEvents.length - 1; i >= 0; i -= 1) {
+      const ev = this.chaosEvents[i];
+      ev.age += dt;
+      if (ev.type === 'rowdy') {
+        ev.timer -= dt;
+        const station = state.stations.find((s) => s.id === ev.stationId);
+        if (!station?.customer || station.customer.walk < 1) {
+          this.chaosEvents.splice(i, 1);
+          continue;
+        }
+        // desk slamming accelerates hardware wear
+        station.condition = Math.max(18, station.condition - dt * 0.55);
+        if (ev.timer <= 0) {
+          this.chaosEvents.splice(i, 1);
+          this.addFeed(`${ev.name} akhirnya tenang sendiri.`, 'warn');
+        }
+      } else if (ev.type === 'dash') {
+        ev.progress = Math.min(1, ev.progress + dt / ev.duration);
+        if (ev.progress >= 1) {
+          this.chaosEvents.splice(i, 1);
+          state.reputation = Math.max(1, state.reputation - 0.08);
+          this.addFeed(`💨 ${ev.name} kabur tanpa bayar! -${formatRupiah(ev.fee)}`, 'bad');
+          this.notify(`💨 ${ev.name} kabur! Tagihan ${formatRupiah(ev.fee)} hangus.`, 'bad');
+          audio.play('error');
+          saveGame();
+        }
+      } else if (ev.type === 'thief') {
+        ev.timer -= dt;
+        if (ev.phase === 'in') {
+          ev.t = Math.min(1, ev.t + dt / 3.4);
+          if (ev.t >= 1) { ev.phase = 'loot'; ev.timer = 1.4; }
+        } else if (ev.phase === 'loot') {
+          if (ev.timer <= 0) { ev.phase = 'out'; ev.t = 0; }
+        } else if (ev.phase === 'out') {
+          ev.t = Math.min(1, ev.t + dt / 3.4);
+          if (ev.t >= 1) {
+            this.chaosEvents.splice(i, 1);
+            const loss = 1400 + Math.round(rand(0, 900));
+            addCash(-loss);
+            state.reputation = Math.max(1, state.reputation - 0.06);
+            this.addFeed(`🕵️ Maling lolos! -${formatRupiah(loss)} & spare part raib.`, 'bad');
+            this.notify(`🕵️ Maling kabur! Kehilangan ${formatRupiah(loss)}.`, 'bad');
+            audio.play('error');
+            saveGame();
+          }
+        }
+      }
+    }
+
+    // spawn a rowdy customer or a thief every so often
+    this.troubleTimer -= dt;
+    if (this.troubleTimer > 0) return;
+    this.troubleTimer = rand(26, 44);
+    const activeEvents = this.chaosEvents.filter((ev) => ev.type !== 'dash').length;
+    if (activeEvents >= 2 || state.powerTripped) return;
+    const seated = state.stations.filter((s) => stationIsActive(s) && s.customer?.walk >= 1 && (s.floor || 1) === this.floor);
+    const hasRowdy = this.chaosEvents.some((ev) => ev.type === 'rowdy');
+    if (seated.length && !hasRowdy && Math.random() < 0.6) {
+      const station = pick(seated);
+      this.chaosEvents.push({
+        type: 'rowdy', stationId: station.id, name: station.customer.name,
+        timer: rand(13, 18), age: 0,
+      });
+      this.addFeed(`😠 ${station.customer.name} mengamuk di ${station.name}! Klik untuk menenangkan.`, 'bad');
+      this.notify(`😠 ${station.customer.name} rusuh! Klik pelanggan untuk menegur.`, 'bad');
+      audio.play('error');
+      return;
+    }
+    const targets = state.stations.filter((s) => stationIsActive(s) && !s.customer && (s.floor || 1) === this.floor);
+    if (!targets.length) return;
+    const target = pick(targets);
+    const layout = this.layoutFor(target);
+    if (!layout) return;
+    this.chaosEvents.push({
+      type: 'thief', stationId: target.id, name: 'Maling',
+      phase: 'in', t: 0, timer: 0, age: 0,
+      from: { x: 11.75, y: -1.2 },
+      to: { x: layout.x + 0.4, y: layout.y + 1.15 },
+    });
+    this.addFeed(`🕵️ Sosok mencurigakan mendekati ${target.name}!`, 'bad');
+    this.notify('🕵️ Maling mendekati PC kosong! Klik dia sebelum kabur.', 'bad');
+    audio.play('error');
+  }
+
+  rowdyFor(stationId) {
+    return this.chaosEvents.find((ev) => ev.type === 'rowdy' && ev.stationId === stationId) || null;
+  }
+
+  calmTroublemaker(ev) {
+    if (!ev) return;
+    const index = this.chaosEvents.indexOf(ev);
+    if (index === -1) return;
+    this.chaosEvents.splice(index, 1);
+    const station = state.stations.find((s) => s.id === ev.stationId);
+    if (ev.type === 'rowdy') {
+      if (station?.customer) station.customer.happiness = Math.max(5, station.customer.happiness - 6);
+      state.reputation = Math.min(5, state.reputation + 0.01);
+      this.addFeed(`😌 ${ev.name} ditegur dan tenang.`, 'good');
+      this.notify('😌 Pelanggan rusuh berhasil ditenangkan.', 'good');
+      audio.play('click');
+      saveGame();
+    } else if (ev.type === 'dash') {
+      addCash(ev.fee);
+      state.reputation = Math.min(5, state.reputation + 0.01);
+      this.addFeed(`💰 ${ev.name} tertangkap! Tagihan ${formatRupiah(ev.fee)} dibayar.`, 'cash');
+      this.notify(`💰 Tagihan ${formatRupiah(ev.fee)} berhasil ditagih!`, 'cash');
+      audio.play('cash');
+      saveGame();
+    } else if (ev.type === 'thief') {
+      const reward = 250;
+      addCash(reward);
+      state.reputation = Math.min(5, state.reputation + 0.02);
+      this.addFeed(`👮 Maling tertangkap! Bonus keamanan +${formatRupiah(reward)}.`, 'good');
+      this.notify('👮 Maling tertangkap sebelum kabur!', 'good');
+      audio.play('cash');
+      saveGame();
+    }
+  }
+
+  troublePosition(ev) {
+    if (ev.type === 'rowdy') {
+      const station = state.stations.find((s) => s.id === ev.stationId);
+      const layout = station ? this.layoutFor(station) : null;
+      if (!layout) return null;
+      const chair = iso(layout.x + 0.15, layout.y + 0.88, 0);
+      return { x: chair.x + 4, y: chair.y - 27 };
+    }
+    if (ev.type === 'dash') {
+      const door = iso(ENTRANCE.x - 0.05, ENTRANCE.y + 0.4, 0);
+      const outside = iso(11.9, -1.3, 0);
+      const start = iso(ev.start.x, ev.start.y, 0);
+      const t = ev.progress;
+      const mid = Math.min(1, t / 0.35);
+      if (t < 0.35) {
+        return { x: start.x + (door.x - start.x) * mid, y: start.y + (door.y - start.y) * mid };
+      }
+      const f = (t - 0.35) / 0.65;
+      return { x: door.x + (outside.x - door.x) * f, y: door.y + (outside.y - door.y) * f };
+    }
+    const door = iso(ENTRANCE.x - 0.05, ENTRANCE.y + 0.4, 0);
+    const outside = iso(11.9, -1.3, 0);
+    const start = iso(ev.from.x, ev.from.y, 0);
+    const end = iso(ev.to.x, ev.to.y, 0);
+    if (ev.phase === 'in') {
+      if (ev.t < 0.35) {
+        const f = ev.t / 0.35;
+        return { x: start.x + (door.x - start.x) * f, y: start.y + (door.y - start.y) * f };
+      }
+      const f = (ev.t - 0.35) / 0.65;
+      return { x: door.x + (end.x - door.x) * f, y: door.y + (end.y - door.y) * f };
+    }
+    if (ev.phase === 'loot') return { x: end.x, y: end.y };
+    if (ev.t < 0.35) {
+      const f = ev.t / 0.35;
+      return { x: end.x + (door.x - end.x) * f, y: end.y + (door.y - end.y) * f };
+    }
+    const f = (ev.t - 0.35) / 0.65;
+    return { x: door.x + (outside.x - door.x) * f, y: door.y + (outside.y - door.y) * f };
+  }
+
+  drawTrouble(now) {
+    if (this.floor !== 1) return;
+    const { ctx } = this;
+    this.chaosEvents.forEach((ev) => {
+      const pos = this.troublePosition(ev);
+      if (!pos) return;
+      if (ev.type === 'rowdy') {
+        const station = state.stations.find((s) => s.id === ev.stationId);
+        if (!station?.customer) return;
+        const bx = pos.x;
+        const by = pos.y - 88 + Math.sin(now * 0.02) * 2;
+        ctx.save();
+        ctx.shadowColor = 'rgba(210, 62, 45, .4)';
+        ctx.shadowBlur = this.graphics?.shadows ? 12 : 0;
+        ctx.fillStyle = '#ffe9e4';
+        ctx.strokeStyle = '#e05a44';
+        ctx.lineWidth = 2.2;
+        rr(ctx, bx - 42, by, 84, 26, 12);
+        ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#d8432f';
+        ctx.beginPath(); ctx.arc(bx - 28, by + 13, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = '800 10px "Nunito", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', bx - 28, by + 17);
+        ctx.fillStyle = '#a93222';
+        ctx.font = '800 9px "Nunito", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('RUSUH! Klik', bx - 14, by + 17);
+        ctx.restore();
+        this.addHit({ type: 'trouble', event: ev, x: bx - 48, y: by - 8, w: 96, h: 48, priority: 14 });
+      } else {
+        const bob = Math.sin(now * 0.02 + ev.age) * 2;
+        const isThief = ev.type === 'thief';
+        ctx.save();
+        this.shadowAt({ x: pos.x, y: pos.y + 3 }, 16, 5, 0.16);
+        ctx.strokeStyle = isThief ? '#2c3338' : '#5f4b3b';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        const stride = Math.sin(now * 0.02) * 5;
+        ctx.beginPath(); ctx.moveTo(pos.x - 3, pos.y - 18); ctx.lineTo(pos.x - 5 + stride, pos.y - 1); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pos.x + 3, pos.y - 18); ctx.lineTo(pos.x + 5 - stride, pos.y - 1); ctx.stroke();
+        ctx.fillStyle = isThief ? '#3d4a4f' : ev.shirt || '#ff9e7a';
+        ctx.strokeStyle = 'rgba(80, 50, 35, .25)'; ctx.lineWidth = 1.3;
+        rr(ctx, pos.x - 10, pos.y - 41 + bob, 20, 25, 7); ctx.fill(); ctx.stroke();
+        if (isThief) {
+          // hoodie + mask
+          ctx.fillStyle = '#2b3539';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y - 49 + bob, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#eab68f';
+          rr(ctx, pos.x - 8, pos.y - 47 + bob, 16, 7, 3); ctx.fill();
+          ctx.fillStyle = '#ffe7a1';
+          ctx.beginPath(); ctx.arc(pos.x + 9, pos.y - 34 + bob, 3, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = ev.skin || '#eab68f';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y - 49 + bob, 10, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = ev.hair || '#2c211b';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y - 51 + bob, 10.5, Math.PI, Math.PI * 2); ctx.fill();
+        }
+        // badge
+        const label = isThief ? 'MALING! Klik' : 'KABUR! Klik';
+        ctx.font = '800 8.5px "Nunito", sans-serif';
+        const w = ctx.measureText(label).width + 24;
+        const bx = clamp(pos.x - w / 2, 6, VIEW_W - w - 6);
+        const by = pos.y - 78 + bob;
+        ctx.shadowColor = 'rgba(210, 62, 45, .35)';
+        ctx.shadowBlur = this.graphics?.shadows ? 10 : 0;
+        ctx.fillStyle = '#ffe9e4';
+        ctx.strokeStyle = '#e05a44';
+        ctx.lineWidth = 2;
+        rr(ctx, bx, by, w, 22, 10);
+        ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#d8432f';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${isThief ? '🕵️' : '💨'} ${label}`, bx + 8, by + 15);
+        ctx.restore();
+        this.addHit({ type: 'trouble', event: ev, x: bx - 4, y: by - 10, w: w + 8, h: 72, priority: 14 });
+      }
+    });
   }
 
   updateRouter(dt) {
@@ -800,6 +1123,45 @@ export class Warnet2D {
   /* ---------------- interaction ---------------- */
   onPointerDown(event) {
     if (event.button !== undefined && event.button !== 0) return;
+    this.pointer.down = true;
+    this.pointer.dragging = false;
+    this.pointer.startX = event.clientX;
+    this.pointer.startY = event.clientY;
+    this.pointer.lastX = event.clientX;
+    this.pointer.lastY = event.clientY;
+    try { this.canvas.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+  }
+
+  onPointerMove(event) {
+    if (this.pointer.down) {
+      const dx = event.clientX - this.pointer.lastX;
+      const dy = event.clientY - this.pointer.lastY;
+      if (!this.pointer.dragging && Math.hypot(event.clientX - this.pointer.startX, event.clientY - this.pointer.startY) > 5) {
+        this.pointer.dragging = true;
+        this.canvas.style.cursor = 'grabbing';
+      }
+      if (this.pointer.dragging) {
+        this.panBy(dx, dy);
+        this.pointer.lastX = event.clientX;
+        this.pointer.lastY = event.clientY;
+      }
+      return;
+    }
+    const point = this.toLogical(event);
+    if (!point) return;
+    const hit = this.findHit(point.x, point.y);
+    this.hover = hit || null;
+    this.canvas.style.cursor = hit ? 'pointer' : 'grab';
+  }
+
+  onPointerUp(event) {
+    if (!this.pointer.down) return;
+    const wasDrag = this.pointer.dragging;
+    this.pointer.down = false;
+    this.pointer.dragging = false;
+    try { this.canvas.releasePointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+    this.canvas.style.cursor = 'grab';
+    if (wasDrag) return;
     const point = this.toLogical(event);
     if (!point) return;
     audio.init();
@@ -819,28 +1181,24 @@ export class Warnet2D {
       this.callbacks.onOpenWorkbench?.();
     } else if (hit.type === 'fusebox') {
       this.callbacks.onPowerFuse?.();
+    } else if (hit.type === 'trouble') {
+      this.calmTroublemaker(hit.event);
     } else if (hit.type === 'station') {
       this.callbacks.onStation?.(hit.station);
     }
   }
 
-  onPointerMove(event) {
-    const point = this.toLogical(event);
-    if (!point) return;
-    const hit = this.findHit(point.x, point.y);
-    this.hover = hit || null;
-    this.canvas.style.cursor = hit ? 'pointer' : 'default';
-  }
-
   onPointerLeave() {
+    if (this.pointer.down) return;
     this.hover = null;
-    this.canvas.style.cursor = 'default';
+    this.canvas.style.cursor = 'grab';
   }
 
   toLogical(event) {
     const rect = this.canvas.getBoundingClientRect();
-    const x = (event.clientX - rect.left - this.view.x) / this.view.scale;
-    const y = (event.clientY - rect.top - this.view.y) / this.view.scale;
+    const t = this.screenTransform();
+    const x = (event.clientX - rect.left - t.x) / t.scale;
+    const y = (event.clientY - rect.top - t.y) / t.scale;
     return { x, y };
   }
 
@@ -896,13 +1254,18 @@ export class Warnet2D {
   /* ---------------- rendering: scene shell ---------------- */
   render(now = performance.now()) {
     const { ctx } = this;
-    const { scale, dpr, x: offsetX, y: offsetY } = this.view;
+    const { dpr } = this.view;
+    const { scale, x: offsetX, y: offsetY } = this.screenTransform();
     if (!ctx) return;
     this.hits = [];
     this.empty = !state.stations.some(stationIsActive);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.fillStyle = '#f8e3c2';
+    const sky = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+    sky.addColorStop(0, '#fff1cf');
+    sky.addColorStop(0.52, '#ffe6c4');
+    sky.addColorStop(1, '#fbd7b1');
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offsetX, dpr * offsetY);
     ctx.lineJoin = 'round';
@@ -916,6 +1279,7 @@ export class Warnet2D {
     this.drawRoomDecor(now);
     this.drawEntities(now);
     this.drawWalkers(now);
+    this.drawTrouble(now);
     this.drawStaff(now);
     this.drawAlertsAndOrders(now);
     this.drawAmbient(now);
@@ -981,7 +1345,7 @@ export class Warnet2D {
 
     // perimeter road along the acquired shophouse wing
     if (state.expansions?.side) {
-      poly(ctx, [p(15.12, -6.6), p(18.6, -6.6), p(18.6, 9.0), p(15.12, 9.0)], '#7c8592', '#5f6976', 2);
+      poly(ctx, [p(15.12, -6.6), p(18.6, -6.6), p(18.6, 9.0), p(15.12, 9.0)], '#6b7481', '#4c5560', 2);
       ctx.save();
       ctx.strokeStyle = '#f5e7b8';
       ctx.lineWidth = 3;
@@ -1014,7 +1378,7 @@ export class Warnet2D {
     poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -2.35), p(4.3, -2.35)], '#d7c3a3', '#b9a180', 1);
 
     // two-lane asphalt road
-    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], '#7c8592', '#5f6976', 2);
+    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], '#6b7481', '#4c5560', 2);
     ctx.save();
     poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], null);
     ctx.clip();
@@ -1284,6 +1648,20 @@ export class Warnet2D {
     const glow = this.isEvening() || state.powerTripped;
     const flicker = 0.85 + Math.sin(now * 0.004 + index * 1.7) * 0.12;
     this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.18);
+    // warm pooled light on the pavement
+    if (this.graphics?.lightPools) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = glow ? 0.5 * flicker : 0.16;
+      const pool = ctx.createRadialGradient(base.x + 16, base.y - 2, 3, base.x + 16, base.y - 2, 70);
+      pool.addColorStop(0, 'rgba(255, 240, 176, .8)');
+      pool.addColorStop(1, 'rgba(255, 236, 160, 0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath();
+      ctx.ellipse(base.x + 16, base.y - 2, 70, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.strokeStyle = '#8b929c'; ctx.lineWidth = 3.5;
     ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 88); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(base.x, base.y - 88); ctx.lineTo(base.x + 16, base.y - 96); ctx.stroke();
@@ -1291,12 +1669,13 @@ export class Warnet2D {
     ctx.strokeStyle = '#a08a66'; ctx.lineWidth = 2;
     rr(ctx, base.x + 8, base.y - 103, 20, 9, 4); ctx.fill(); ctx.stroke();
     ctx.save();
-    ctx.globalAlpha = glow ? 0.32 * flicker : 0.1;
-    const halo = ctx.createRadialGradient(base.x + 18, base.y - 98, 2, base.x + 18, base.y - 98, 46);
-    halo.addColorStop(0, '#fff4b8');
+    ctx.globalAlpha = glow ? 0.46 * flicker : 0.12;
+    const halo = ctx.createRadialGradient(base.x + 18, base.y - 98, 2, base.x + 18, base.y - 98, 62);
+    halo.addColorStop(0, '#fff6c8');
+    halo.addColorStop(0.45, 'rgba(255, 238, 170, .55)');
     halo.addColorStop(1, 'rgba(255, 238, 170, 0)');
     ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(base.x + 18, base.y - 98, 46, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(base.x + 18, base.y - 98, 62, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
     void now;
   }
@@ -2652,6 +3031,15 @@ export class Warnet2D {
         rr(ctx, avX - 3.5, avY - 7, 7, 8, 2.5); ctx.fill();
         ctx.fillStyle = station.customer.skin;
         ctx.beginPath(); ctx.arc(avX, avY - 10, 3.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = station.customer.hair || '#2c211b';
+        const avStyle = station.customer.hairStyle || 'short';
+        if (avStyle === 'bun') {
+          ctx.beginPath(); ctx.arc(avX, avY - 13.4, 1.7, 0, Math.PI * 2); ctx.fill();
+        } else if (avStyle === 'ponytail') {
+          ctx.beginPath(); ctx.ellipse(avX + 3.2, avY - 10.4, 1.3, 3, 0.2, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.beginPath(); ctx.arc(avX, avY - 11.2, 3.4, Math.PI, Math.PI * 2); ctx.fill();
+        }
         ctx.fillStyle = 'rgba(255,255,255,.75)';
         rr(ctx, innerX + 5, innerY + innerH - 16, 17, 2, 1); ctx.fill();
         rr(ctx, innerX + 5, innerY + innerH - 12, 11, 2, 1); ctx.fill();
@@ -2718,19 +3106,28 @@ export class Warnet2D {
     ctx.fillStyle = '#c98f6b';
     ctx.beginPath(); ctx.arc(base.x - 52, base.y - 54, 4.5, 0, Math.PI * 2); ctx.fill();
 
-    // tier plaque
+    // tier plaque → floating pill status badge
     ctx.save();
-    ctx.translate(base.x + (vip ? 42 : 39), base.y - 44);
-    ctx.rotate(0.02);
-    ctx.fillStyle = vip ? '#ffd4e6' : '#d8f5ec';
-    ctx.strokeStyle = vip ? '#d991b5' : '#94cdbf';
+    const badgeLabel = vip ? '★ VIP' : station.id.toUpperCase().replace('S', 'PC ');
+    ctx.font = '800 7.5px "Baloo 2", sans-serif';
+    const badgeW = Math.max(34, ctx.measureText(badgeLabel).width + 24);
+    const badgeH = 17;
+    const badgeX = base.x + (vip ? 40 : 37) - badgeW / 2;
+    const badgeY = base.y - 51 + Math.sin(now * 0.0028 + layout.x) * 1.6;
+    ctx.shadowColor = vip ? 'rgba(190, 110, 150, .3)' : 'rgba(120, 170, 158, .28)';
+    ctx.shadowBlur = this.graphics?.shadows ? 8 : 0;
+    ctx.fillStyle = vip ? 'rgba(255, 233, 244, .97)' : 'rgba(233, 252, 246, .97)';
+    ctx.strokeStyle = vip ? '#dc9cbd' : '#9ed4c7';
     ctx.lineWidth = 1.4;
-    rr(ctx, vip ? -18 : -11, -8, vip ? 38 : 24, 14, 4);
+    rr(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = vip ? '#8c4567' : '#4a8176';
-    ctx.font = '800 7px "Baloo 2", sans-serif';
+    ctx.shadowBlur = 0;
+    const live = Boolean(station.customer);
+    ctx.fillStyle = live ? (vip ? '#e087b0' : '#5cbfa6') : 'rgba(150, 140, 126, .55)';
+    ctx.beginPath(); ctx.arc(badgeX + 8, badgeY + badgeH / 2, 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = vip ? '#8c4567' : '#427a6d';
     ctx.textAlign = 'center';
-    ctx.fillText(vip ? '★ VIP' : station.id.toUpperCase().replace('S', 'PC '), 0, 2);
+    ctx.fillText(badgeLabel, badgeX + badgeW / 2 + 3, badgeY + 11.5);
     ctx.restore();
 
     // chair + customer
@@ -2872,7 +3269,9 @@ export class Warnet2D {
 
   drawSeatedCustomer(chair, customer, now, station) {
     const { ctx } = this;
-    const x = chair.x + 4;
+    const rowdy = this.rowdyFor(station.id);
+    const shake = rowdy ? Math.sin(now * 0.055) * 3.4 : 0;
+    const x = chair.x + 4 + shake;
     const y = chair.y - 27;
     const bob = Math.sin(now * 0.004 + chair.x * 0.1) * 1.2;
     const type = Math.sin(now * 0.007 + chair.x) * 1.2;
@@ -2906,25 +3305,62 @@ export class Warnet2D {
     ctx.fillStyle = customer.skin;
     ctx.fillRect(x - 4, y - 38 + bob, 8, 8);
     ctx.beginPath(); ctx.arc(x, y - 45 + bob, 13.5, 0, Math.PI * 2); ctx.fill();
-    // hair (back view, with fluff)
+    // hair (back view, varied by hairstyle)
+    const style = customer.hairStyle || (customer.gender === 'female' ? 'ponytail' : 'short');
     ctx.fillStyle = customer.hair;
     ctx.beginPath();
     ctx.arc(x, y - 47 + bob, 13.8, Math.PI * 0.85, Math.PI * 2.15);
     ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(x + 8, y - 38 + bob, 6, 8, 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    if (customer.name && customer.name.length % 2 === 0) {
+    if (style === 'ponytail') {
       ctx.beginPath();
-      ctx.ellipse(x - 13, y - 34 + bob, 4, 9, -0.5, 0, Math.PI * 2);
+      ctx.ellipse(x + 3, y - 30 + bob, 5, 13, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.18)';
+      ctx.beginPath(); ctx.ellipse(x + 2, y - 33 + bob, 2, 6, 0.2, 0, Math.PI * 2); ctx.fill();
+    } else if (style === 'bun') {
+      ctx.beginPath(); ctx.arc(x, y - 59 + bob, 7, 0, Math.PI * 2); ctx.fill();
+    } else if (style === 'bob') {
+      ctx.beginPath();
+      ctx.ellipse(x + 12, y - 42 + bob, 5, 11, 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(x - 12, y - 42 + bob, 5, 11, -0.12, 0, Math.PI * 2); ctx.fill();
+    } else if (style === 'long') {
+      ctx.beginPath();
+      ctx.ellipse(x + 9, y - 33 + bob, 6, 15, 0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(x - 9, y - 33 + bob, 6, 15, -0.1, 0, Math.PI * 2); ctx.fill();
+    } else if (style === 'spiky') {
+      for (let s = 0; s < 4; s += 1) {
+        ctx.beginPath();
+        ctx.moveTo(x - 9 + s * 6, y - 55 + bob);
+        ctx.lineTo(x - 6 + s * 6, y - 63 + bob);
+        ctx.lineTo(x - 3 + s * 6, y - 55 + bob);
+        ctx.closePath(); ctx.fill();
+      }
+    } else if (style === 'cap') {
+      ctx.fillStyle = '#e58d6c';
+      ctx.beginPath();
+      ctx.arc(x, y - 49 + bob, 13.4, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
+      ctx.fillRect(x - 12, y - 51 + bob, 24, 4);
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(x + 8, y - 38 + bob, 6, 8, 0.3, 0, Math.PI * 2);
       ctx.fill();
     }
-    // headphones
-    ctx.strokeStyle = '#718a8a'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, y - 48 + bob, 15, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
-    ctx.fillStyle = '#5b7778';
-    ctx.beginPath(); ctx.ellipse(x - 14, y - 43 + bob, 3.5, 5, 0.1, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(x + 14, y - 43 + bob, 3.5, 5, 0.1, 0, Math.PI * 2); ctx.fill();
+    // accessory: headset band, glasses temple, or none
+    const accessory = customer.accessory || 'headset';
+    if (accessory === 'headset') {
+      ctx.strokeStyle = '#718a8a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y - 48 + bob, 15, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+      ctx.fillStyle = '#5b7778';
+      ctx.beginPath(); ctx.ellipse(x - 14, y - 43 + bob, 3.5, 5, 0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x + 14, y - 43 + bob, 3.5, 5, 0.1, 0, Math.PI * 2); ctx.fill();
+    } else if (accessory === 'glasses') {
+      ctx.strokeStyle = '#4b5560'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x - 5, y - 45 + bob, 3.4, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x + 5, y - 45 + bob, 3.4, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 1.6, y - 45 + bob); ctx.lineTo(x + 1.6, y - 45 + bob); ctx.stroke();
+    }
     // happy/tense indicators
     if (customer.happiness < 55) {
       ctx.fillStyle = 'rgba(255, 242, 212, .92)';
@@ -2980,9 +3416,35 @@ export class Warnet2D {
     rr(ctx, x - 10, y - 41 + bob, 20, 25, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = customer.skin;
     ctx.beginPath(); ctx.arc(x, y - 49 + bob, 10, 0, Math.PI * 2); ctx.fill();
+    const standingStyle = customer.hairStyle || (customer.gender === 'female' ? 'ponytail' : 'short');
     ctx.fillStyle = customer.hair;
     ctx.beginPath(); ctx.arc(x, y - 51 + bob, 10.5, Math.PI, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(x - 8, y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
+    if (standingStyle === 'ponytail') {
+      ctx.beginPath(); ctx.ellipse(x + 4, y - 42 + bob, 3.4, 8, 0.2, 0, Math.PI * 2); ctx.fill();
+    } else if (standingStyle === 'bun') {
+      ctx.beginPath(); ctx.arc(x, y - 59 + bob, 4.6, 0, Math.PI * 2); ctx.fill();
+    } else if (standingStyle === 'bob' || standingStyle === 'long') {
+      ctx.beginPath(); ctx.ellipse(x + 8, y - 46 + bob, 3.4, 8, 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x - 8, y - 46 + bob, 3.4, 8, -0.12, 0, Math.PI * 2); ctx.fill();
+    } else if (standingStyle === 'spiky') {
+      for (let s = 0; s < 3; s += 1) {
+        ctx.beginPath();
+        ctx.moveTo(x - 6 + s * 6, y - 57 + bob);
+        ctx.lineTo(x - 3 + s * 6, y - 63 + bob);
+        ctx.lineTo(x + s * 6, y - 57 + bob);
+        ctx.closePath(); ctx.fill();
+      }
+    } else if (standingStyle === 'cap') {
+      ctx.fillStyle = '#e58d6c';
+      ctx.beginPath(); ctx.arc(x, y - 51 + bob, 10.4, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
+      ctx.fillRect(x - 9, y - 53 + bob, 18, 3);
+    } else {
+      ctx.beginPath(); ctx.ellipse(x - 8, y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
+    }
+    if (customer.accessory === 'headset') {
+      ctx.strokeStyle = '#718a8a'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y - 49 + bob, 11.4, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+    }
     ctx.fillStyle = customer.skin;
     ctx.beginPath(); ctx.arc(x - 10, y - 30 + bob, 3, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(x + 10, y - 30 + bob, 3, 0, Math.PI * 2); ctx.fill();
@@ -3153,12 +3615,15 @@ export class Warnet2D {
         const by = base.y - 112 + bob * 0.4;
         ctx.save();
         ctx.globalAlpha = 0.96;
+        ctx.shadowColor = 'rgba(120, 96, 64, .18)';
+        ctx.shadowBlur = this.graphics?.shadows ? 7 : 0;
         ctx.fillStyle = 'rgba(255, 251, 240, .94)';
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.6;
-        rr(ctx, bx, by, 90, 24, 9);
+        rr(ctx, bx, by, 90, 24, 12);
         ctx.fill();
         ctx.stroke();
+        ctx.shadowBlur = 0;
         ctx.fillStyle = color;
         ctx.font = '800 10px "Baloo 2", sans-serif';
         ctx.textAlign = 'left';

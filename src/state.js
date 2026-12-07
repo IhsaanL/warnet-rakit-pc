@@ -63,14 +63,36 @@ export const CUSTOMER_NAMES = [
   'Fajar', 'Intan', 'Bagas', 'Citra', 'Reza', 'Dewi', 'Yoga', 'Salsa',
 ];
 
-const CUSTOMER_LOOKS = [
-  { shirt: '#ff9e7a', hair: '#4b2e1f', skin: '#eab68f' },
-  { shirt: '#76d9cb', hair: '#2c211b', skin: '#f1c49d' },
-  { shirt: '#ffd166', hair: '#6b3e22', skin: '#c98d63' },
-  { shirt: '#a78bfa', hair: '#241a15', skin: '#e8b28a' },
-  { shirt: '#7dd3fc', hair: '#4a3122', skin: '#f2cfaf' },
-  { shirt: '#f472b6', hair: '#2f2018', skin: '#d69a6e' },
+const FEMALE_NAMES = [
+  'Siti', 'Nabila', 'Ayu', 'Putri', 'Intan', 'Citra', 'Dewi', 'Salsa',
+  'Rina', 'Maya', 'Laras', 'Tiara', 'Fitri', 'Nadia',
 ];
+const MALE_NAMES = [
+  'Budi', 'Raka', 'Joko', 'Dimas', 'Fajar', 'Bagas', 'Reza', 'Yoga',
+  'Andi', 'Gilang', 'Rizky', 'Bayu', 'Arif', 'Doni', 'Ilham', 'Tegar',
+];
+const SKIN_TONES = ['#eab68f', '#f1c49d', '#c98d63', '#e8b28a', '#f2cfaf', '#d69a6e', '#b87f56'];
+const MALE_SHIRTS = ['#ff9e7a', '#76d9cb', '#ffd166', '#7dd3fc', '#9ad3a8', '#b9c6d8', '#f2b06e', '#8fb8de'];
+const FEMALE_SHIRTS = ['#f472b6', '#a78bfa', '#ffb3c7', '#7dd3fc', '#ffd166', '#9fe0cf', '#f6a6a0', '#c7a7e8'];
+const HAIR_COLORS = ['#2c211b', '#4b2e1f', '#6b3e22', '#241a15', '#4a3122', '#2f2018', '#3f2a1d'];
+const FEMALE_HAIRSTYLES = ['ponytail', 'bun', 'bob', 'long'];
+const MALE_HAIRSTYLES = ['short', 'cap', 'spiky'];
+const ACCESSORIES = ['headset', 'glasses', 'none'];
+
+const randPick = (list) => list[Math.floor(Math.random() * list.length)];
+
+/* ~70% male / ~30% female, with varied hair, outfit, and accessories. */
+function makeCustomerLook(gender) {
+  const female = gender === 'female';
+  return {
+    gender,
+    shirt: randPick(female ? FEMALE_SHIRTS : MALE_SHIRTS),
+    hair: randPick(HAIR_COLORS),
+    skin: randPick(SKIN_TONES),
+    hairStyle: randPick(female ? FEMALE_HAIRSTYLES : MALE_HAIRSTYLES),
+    accessory: randPick(ACCESSORIES),
+  };
+}
 
 export const FAULT_TYPES = {
   dust: { label: 'Kipas berdebu', icon: '🌫️', fee: 880 },
@@ -508,8 +530,10 @@ export function stationHasFreeBooth() {
 }
 
 export function makeCustomer() {
-  const looks = CUSTOMER_LOOKS[Math.floor(Math.random() * CUSTOMER_LOOKS.length)];
-  const name = CUSTOMER_NAMES[Math.floor(Math.random() * CUSTOMER_NAMES.length)];
+  const female = Math.random() < 0.3;
+  const gender = female ? 'female' : 'male';
+  const looks = makeCustomerLook(gender);
+  const name = randPick(female ? FEMALE_NAMES : MALE_NAMES);
   const chairBonus = decorVisible('chairs') ? 22 : 0;
   const duration = 75 + Math.floor(Math.random() * 85) + chairBonus;
   return {

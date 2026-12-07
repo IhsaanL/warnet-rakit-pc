@@ -205,12 +205,92 @@ export class Workbench3D {
     this.controls.panSpeed = 0.8;
     this.controls.rotateSpeed = 0.8;
     this.controls.zoomSpeed = 0.9;
-    this.controls.minDistance = 2.2;
-    this.controls.maxDistance = 12;
+    this.controls.minDistance = 0.4;
+    this.controls.maxDistance = 14;
     this.controls.minPolarAngle = 0.12;
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.target.set(0.22, 1.28, -0.12);
     this.controls.update();
+    this.xray = false;
+  }
+
+  /* Ghost the case shell + GPU so hidden slots are inspectable without leaving the view. */
+  toggleXray() {
+    this.xray = !this.xray;
+    if (!this.xrayGhosts) {
+      const roots = [];
+      if (this.caseGroup) {
+        this.caseGroup.children.forEach((child) => {
+          if (child !== this.moboGroup) roots.push(child);
+        });
+      }
+      if (this.parts?.gpu) roots.push(this.parts.gpu);
+      const seen = new Set();
+      this.xrayGhosts = [];
+      roots.forEach((root) => {
+        root.traverse?.((child) => {
+          if (!child.isMesh && !child.isSprite) return;
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          materials.forEach((material) => {
+            if (!material || seen.has(material)) return;
+            seen.add(material);
+            this.xrayGhosts.push({
+              material,
+              transparent: material.transparent,
+              opacity: material.opacity ?? 1,
+              depthWrite: material.depthWrite,
+            });
+          });
+        });
+      });
+    }
+    this.xrayGhosts.forEach(({ material, transparent, opacity, depthWrite }) => {
+      if (this.xray) {
+        material.transparent = true;
+        material.opacity = Math.min(opacity, 0.16);
+        material.depthWrite = false;
+      } else {
+        material.transparent = transparent;
+        material.opacity = opacity;
+        material.depthWrite = depthWrite;
+      }
+      material.needsUpdate = true;
+    });
+    const button = document.getElementById('wb-xray');
+    if (button) {
+      button.classList.toggle('is-active', this.xray);
+      button.setAttribute('aria-pressed', String(this.xray));
+    }
+    audio.play('click');
+    return this.xray;
+  }
+
+  applyHardwareTier(tier) {
+    const gpu = this.gpuVariants?.[tier] || this.gpuVariants?.mid;
+    if (gpu) {
+      Object.values(this.gpuVariants).forEach((variant) => { variant.visible = variant === gpu; });
+      this.gpuFans = [];
+      gpu.traverse((child) => { if (child.userData?.rotor) this.gpuFans.push(child); });
+      if (gpu.userData.powerPort) this.gpuPowerPort = gpu.userData.powerPort;
+    }
+    const ram = this.ramVariants?.[tier] || this.ramVariants?.mid;
+    if (ram) {
+      Object.values(this.ramVariants).forEach((variant) => { variant.visible = variant === ram; });
+      this.ramSticks = ram.children.slice();
+    }
+    const modular = tier !== 'budget';
+    if (this.psuVariants) {
+      this.psuVariants.plain.visible = !modular;
+      this.psuVariants.modular.visible = modular;
+      const active = modular ? this.psuVariants.modular : this.psuVariants.plain;
+      this.psuPorts = active.userData.ports;
+      if (active.userData.led) this.psuLed = active.userData.led;
+    }
+    if (this.coolerStock) this.coolerStock.visible = tier === 'budget';
+    if (this.coolerTower) this.coolerTower.visible = tier === 'mid';
+    if (this.coolerAIO) this.coolerAIO.visible = tier === 'high';
+    this.coolerType = tier === 'high' ? 'aio' : tier === 'budget' ? 'stock' : 'tower';
+    this.hardwareTier = tier;
   }
 
   setCameraPreset(name) {
@@ -806,6 +886,7 @@ export class Workbench3D {
     this.parts.cables = this.buildCables();
     this.parts.looseCable = this.buildLooseCable();
     this.parts.dust = this.buildDust();
+    this.applyHardwareTier('mid');
   }
 
   buildCpu() {
@@ -839,6 +920,7 @@ export class Workbench3D {
     const tower = new THREE.Group();
     group.add(tower);
     this.coolerTower = tower;
+    // tall finned tower heatsink + side fan (high tier)
     const baseMat = this.mat(PALETTE.metal, { metalness: 0.6, roughness: 0.28 });
     this.rounded(tower, 0.17, 0.025, 0.12, 0, 0.01, 0, baseMat, 0.008, 2);
     const pipeMat = this.mat(0xc7b08b, { metalness: 0.65, roughness: 0.2 });
@@ -857,6 +939,28 @@ export class Workbench3D {
     tower.add(fan);
     this.coolerTowerFan = fan;
     this.rounded(tower, 0.28, 0.02, 0.17, 0, 0.275, 0.0, shroud, 0.008, 2);
+
+    // low-profile round stock cooler (budget)
+    const stock = new THREE.Group();
+    group.add(stock);
+    this.coolerStock = stock;
+    const stockBase = this.cylinder(stock, 0.11, 0.11, 0.022, 0, 0.012, 0, this.mat(0x9aa8a4, { metalness: 0.5, roughness: 0.35 }), 24);
+    stockBase.castShadow = true;
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i / 16) * Math.PI * 2;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.07), finMat);
+      fin.position.set(Math.cos(a) * 0.082, 0.05, Math.sin(a) * 0.082);
+      fin.rotation.y = -a;
+      stock.add(fin);
+    }
+    const stockFan = this.makeFan(0.19, 0x8f9c98);
+    stockFan.rotation.x = -Math.PI / 2;
+    stockFan.position.set(0, 0.1, 0);
+    stock.add(stockFan);
+    this.coolerStockFan = stockFan;
+    const stockCap = this.cylinder(stock, 0.04, 0.04, 0.012, 0, 0.09, 0, this.mat(0x5f7a74, { roughness: 0.4 }), 16);
+    stockCap.castShadow = true;
+    stock.visible = false;
 
     const aio = new THREE.Group();
     group.add(aio);
@@ -906,28 +1010,59 @@ export class Workbench3D {
     this.root.add(group);
     this.addPickable(group, 'ram');
     this.ramSticks = [];
-    for (let i = 0; i < 2; i += 1) {
-      const stick = new THREE.Group();
-      stick.position.x = i * 0.038;
-      const pcb = this.rounded(stick, 0.012, 0.225, 0.038, 0, 0, 0, this.mat(0x3d5e57, { roughness: 0.55 }), 0.003, 1);
-      pcb.castShadow = true;
-      const heat = this.rounded(stick, 0.026, 0.17, 0.044, 0, 0.025, 0.004, this.mat(i % 2 ? PALETTE.pink : PALETTE.mint, { roughness: 0.38, metalness: 0.3 }), 0.004, 2);
-      heat.castShadow = true;
-      const diffuser = new THREE.Mesh(
-        new THREE.BoxGeometry(0.016, 0.15, 0.006),
-        new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff9ec4 : 0x7ff0d8, toneMapped: false }),
-      );
-      diffuser.position.set(0, 0.03, 0.03);
-      stick.add(diffuser);
-      const gold = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.04), this.mat(PALETTE.gold, { metalness: 0.7, roughness: 0.25 }));
-      gold.position.set(0, -0.126, 0.004);
-      stick.add(gold);
-      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.048), this.mat(PALETTE.cream, { roughness: 0.5 }));
-      tab.position.set(0, 0.11, 0.004);
-      stick.add(tab);
-      group.add(stick);
-      this.ramSticks.push(stick);
-    }
+    this.ramVariants = {};
+
+    const buildKit = (tier) => {
+      const kit = new THREE.Group();
+      group.add(kit);
+      for (let i = 0; i < 2; i += 1) {
+        const stick = new THREE.Group();
+        stick.position.x = i * 0.038;
+        const bare = tier === 'budget';
+        const pcb = this.rounded(stick, 0.012, 0.225, 0.038, 0, 0, 0,
+          this.mat(bare ? 0x4a7a3f : 0x2f4a44, { roughness: 0.55 }), 0.003, 1);
+        pcb.castShadow = true;
+        if (!bare) {
+          const heatColor = tier === 'high' ? (i % 2 ? PALETTE.pink : PALETTE.mint) : 0xb9c6d8;
+          const heat = this.rounded(stick, 0.026, 0.17, 0.044, 0, 0.025, 0.004,
+            this.mat(heatColor, { roughness: 0.38, metalness: 0.3 }), 0.004, 2);
+          heat.castShadow = true;
+          if (tier === 'high') {
+            const diffuser = new THREE.Mesh(
+              new THREE.BoxGeometry(0.016, 0.15, 0.006),
+              new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff9ec4 : 0x7ff0d8, toneMapped: false }),
+            );
+            diffuser.position.set(0, 0.03, 0.03);
+            stick.add(diffuser);
+          } else {
+            // plain aluminium fins
+            for (let f = 0; f < 4; f += 1) {
+              const fin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.01), this.mat(0xd8e4e0, { metalness: 0.5, roughness: 0.35 }));
+              fin.position.set(0, -0.03 + f * 0.045, 0.028);
+              stick.add(fin);
+            }
+          }
+        }
+        const gold = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.04), this.mat(PALETTE.gold, { metalness: 0.7, roughness: 0.25 }));
+        gold.position.set(0, -0.126, 0.004);
+        stick.add(gold);
+        const tab = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.048), this.mat(PALETTE.cream, { roughness: 0.5 }));
+        tab.position.set(0, 0.11, 0.004);
+        stick.add(tab);
+        kit.add(stick);
+        this.ramSticks.push(stick);
+      }
+      kit.userData.tier = tier;
+      return kit;
+    };
+
+    this.ramVariants.budget = buildKit('budget');
+    this.ramVariants.mid = buildKit('mid');
+    this.ramVariants.high = buildKit('high');
+    this.ramVariants.budget.visible = false;
+    this.ramVariants.high.visible = false;
+    // keep the fix-ram animation targeting the visible kit's sticks
+    this.ramSticks = this.ramVariants.mid.children.slice();
     return group;
   }
 
@@ -937,43 +1072,68 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'gpu');
-    this.rounded(group, 0.5, 0.05, 0.24, 0, 0, 0, this.mat(0x3f625d, { roughness: 0.45, metalness: 0.3 }), 0.014, 2);
-    this.rounded(group, 0.48, 0.032, 0.215, 0, 0.034, 0.004, this.mat(PALETTE.cream, { roughness: 0.38 }), 0.012, 2);
-    // angular flagship shroud accents
-    [-0.21, 0.21].forEach((x, i) => {
-      const fin = this.rounded(group, 0.05, 0.055, 0.19, x, 0.012, 0.015, this.mat(i ? PALETTE.pink : PALETTE.mint, { roughness: 0.4, metalness: 0.25 }), 0.006, 2);
-      fin.rotation.z = i ? -0.22 : 0.22;
-    });
-    this.rounded(group, 0.54, 0.016, 0.25, 0, -0.031, 0.002, this.mat(0x2f4a46, { roughness: 0.52, metalness: 0.42 }), 0.012, 2);
+    this.gpuVariants = {};
     this.gpuFans = [];
-    [-0.155, 0, 0.155].forEach((x) => {
-      const fan = this.makeFan(0.125, PALETTE.cream);
-      fan.rotation.x = -Math.PI / 2;
-      fan.position.set(x, 0.054, 0.012);
-      group.add(fan);
-      this.gpuFans.push(fan);
-    });
-    const rgbMat = new THREE.MeshBasicMaterial({ color: 0xffb2d2, toneMapped: false });
-    const rgb = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.008, 0.006), rgbMat);
-    rgb.position.set(0, 0.038, 0.119);
-    group.add(rgb);
-    this.gpuRgb = rgb;
-    const rgbEdge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.2), rgbMat.clone());
-    rgbEdge.position.set(0.252, 0.02, 0.0);
-    group.add(rgbEdge);
-    this.gpuRgbEdge = rgbEdge;
-    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.012), this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.3 }));
-    bracket.position.set(-0.248, -0.055, 0.02);
-    group.add(bracket);
-    for (let i = 0; i < 4; i += 1) {
-      const port = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.004), this.mat(0x5f706b));
-      port.position.set(-0.16 + i * 0.037, -0.08, 0.121);
-      group.add(port);
-    }
-    // top-mounted PCIe power connector
-    this.gpuPowerPort = this.rounded(group, 0.07, 0.032, 0.03, 0.16, 0.02, 0.088,
-      this.mat(0x3f5a54, { roughness: 0.45 }), 0.006, 2);
-    this.addPickable(this.gpuPowerPort, 'cable');
+
+    const portMat = this.mat(0x3d4744, { roughness: 0.55, metalness: 0.2 });
+    const buildVariant = (tier, length, fanCount) => {
+      const v = new THREE.Group();
+      group.add(v);
+      const shroudColor = tier === 'high' ? 0x3f625d : tier === 'mid' ? 0x6d8585 : 0x9aa8a4;
+      this.rounded(v, length, 0.05, 0.24, 0, 0, 0, this.mat(shroudColor, { roughness: 0.45, metalness: 0.3 }), 0.014, 2);
+      this.rounded(v, length - 0.02, 0.032, 0.215, 0, 0.034, 0.004, this.mat(PALETTE.cream, { roughness: 0.38 }), 0.012, 2);
+      // tier accents: budget = flat, mid = twin fins, high = angular RGB fins
+      if (tier !== 'budget') {
+        [-length / 2 + 0.04, length / 2 - 0.04].forEach((x, i) => {
+          const fin = this.rounded(v, 0.05, 0.055, 0.19, x, 0.012, 0.015,
+            this.mat(tier === 'high' && i ? PALETTE.pink : tier === 'high' ? PALETTE.mint : 0x9fc4bd, { roughness: 0.4, metalness: 0.25 }), 0.006, 2);
+          fin.rotation.z = tier === 'high' ? (i ? -0.22 : 0.22) : 0;
+        });
+      }
+      this.rounded(v, length + 0.02, 0.016, 0.25, 0, -0.031, 0.002, this.mat(0x2f4a46, { roughness: 0.52, metalness: 0.42 }), 0.012, 2);
+      const spacing = length / (fanCount + 0.4);
+      const startX = -((fanCount - 1) * spacing) / 2;
+      for (let i = 0; i < fanCount; i += 1) {
+        const fan = this.makeFan(fanCount === 1 ? 0.15 : fanCount === 2 ? 0.13 : 0.125, PALETTE.cream);
+        fan.rotation.x = -Math.PI / 2;
+        fan.position.set(startX + i * spacing, 0.054, 0.012);
+        v.add(fan);
+        this.gpuFans.push(fan);
+      }
+      if (tier === 'high') {
+        const rgbMat = new THREE.MeshBasicMaterial({ color: 0xffb2d2, toneMapped: false });
+        const rgb = new THREE.Mesh(new THREE.BoxGeometry(length - 0.1, 0.008, 0.006), rgbMat);
+        rgb.position.set(0, 0.038, 0.119);
+        v.add(rgb);
+        this.gpuRgb = rgb;
+        const rgbEdge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.2), rgbMat.clone());
+        rgbEdge.position.set(length / 2 + 0.002, 0.02, 0.0);
+        v.add(rgbEdge);
+        this.gpuRgbEdge = rgbEdge;
+      }
+      const bracketX = -length / 2 - 0.012;
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.13, 0.012), this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.3 }));
+      bracket.position.set(bracketX, -0.055, 0.02);
+      v.add(bracket);
+      // display ports sit flush on the bracket face, not floating under the shroud
+      for (let i = 0; i < 4; i += 1) {
+        const port = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.016, 0.02), portMat);
+        port.position.set(bracketX - 0.013, -0.095 + i * 0.024, 0.02);
+        v.add(port);
+      }
+      // top-mounted PCIe power connector, follows the card length
+      const powerPort = this.rounded(v, 0.07, 0.032, 0.03, length * 0.3, 0.02, 0.088,
+        this.mat(0x3f5a54, { roughness: 0.45 }), 0.006, 2);
+      this.addPickable(powerPort, 'cable');
+      v.userData.powerPort = powerPort;
+      v.userData.tier = tier;
+      return v;
+    };
+
+    this.gpuVariants.budget = buildVariant('budget', 0.32, 1);
+    this.gpuVariants.mid = buildVariant('mid', 0.44, 2);
+    this.gpuVariants.high = buildVariant('high', 0.54, 3);
+    this.gpuPowerPort = this.gpuVariants.mid.userData.powerPort;
     return group;
   }
 
@@ -983,35 +1143,81 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'psu');
-    this.rounded(group, 0.35, 0.16, 0.27, 0, 0, 0, this.mat(0xd9e8e2, { roughness: 0.5, metalness: 0.2 }), 0.02, 2);
-    this.rounded(group, 0.33, 0.12, 0.24, 0, 0.017, 0.005, this.mat(0xf3e7d2, { roughness: 0.6 }), 0.018, 2);
-    const grill = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.008, 6, 26), this.mat(PALETTE.metal, { metalness: 0.6, roughness: 0.3 }));
-    grill.rotation.x = Math.PI / 2.1;
-    grill.position.y = 0.083;
-    group.add(grill);
-    const fan = this.makeFan(0.11, PALETTE.cream);
-    fan.rotation.x = -Math.PI / 2;
-    fan.position.y = 0.075;
-    group.add(fan);
-    this.psuFan = fan;
-    const portMat = this.mat(0x5f7a74, { roughness: 0.4 });
+    this.psuVariants = {};
     this.psuPorts = [];
-    for (let i = 0; i < 6; i += 1) {
-      const port = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.045, 0.012), portMat);
-      port.position.set(-0.13 + i * 0.052, -0.015, 0.14);
-      port.castShadow = true;
-      group.add(port);
-      this.psuPorts.push(port);
-      if (i < 3) this.addPickable(port, 'cable');
-    }
-    const labelMat = this.makeTextSprite('80+ GOLD 750W', '#8a6b2e', '#fff2d9');
-    labelMat.scale.set(0.2, 0.045, 1);
-    labelMat.position.set(0.03, 0.0, 0.139);
-    group.add(labelMat);
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), new THREE.MeshBasicMaterial({ color: 0x74dbc1 }));
-    led.position.set(0.145, 0.03, 0.14);
-    group.add(led);
-    this.psuLed = led;
+    this.psuFans = [];
+
+    const buildVariant = (modular) => {
+      const v = new THREE.Group();
+      group.add(v);
+      const bodyColor = modular ? 0x2f3b3a : 0x9aa39f;
+      this.rounded(v, 0.35, 0.16, 0.27, 0, 0, 0, this.mat(bodyColor, { roughness: modular ? 0.5 : 0.7, metalness: modular ? 0.25 : 0.1 }), 0.02, 2);
+      this.rounded(v, 0.33, 0.12, 0.24, 0, 0.017, 0.005, this.mat(modular ? 0x44514f : 0xc3c9c4, { roughness: 0.6 }), 0.018, 2);
+      const grill = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.008, 6, 26), this.mat(PALETTE.metal, { metalness: 0.6, roughness: 0.3 }));
+      grill.rotation.x = Math.PI / 2.1;
+      grill.position.y = 0.083;
+      v.add(grill);
+      const fan = this.makeFan(0.11, modular ? 0x4a5754 : PALETTE.cream);
+      fan.rotation.x = -Math.PI / 2;
+      fan.position.y = 0.075;
+      v.add(fan);
+      this.psuFans.push(fan);
+      this.psuFan = fan;
+      const ports = [];
+      if (modular) {
+        // labeled modular port array flush on the front face
+        const label = this.makeTextSprite('MODULAR', '#e8f5ee', '#3d5a54');
+        label.scale.set(0.11, 0.028, 1);
+        label.position.set(-0.09, 0.045, 0.139);
+        v.add(label);
+        for (let i = 0; i < 6; i += 1) {
+          const port = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.045, 0.012), this.mat(0x1f2b29, { roughness: 0.5 }));
+          port.position.set(-0.13 + i * 0.052, -0.015, 0.14);
+          port.castShadow = true;
+          v.add(port);
+          ports.push(port);
+          const decal = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.006, 0.002), new THREE.MeshBasicMaterial({ color: i < 2 ? 0xffd27f : i < 4 ? 0x8fe0d1 : 0xffa3c0 }));
+          decal.position.set(-0.13 + i * 0.052, -0.048, 0.145);
+          v.add(decal);
+        }
+        const accent = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.012, 0.004), new THREE.MeshBasicMaterial({ color: 0x8fe0d1 }));
+        accent.position.set(0, 0.062, 0.139);
+        v.add(accent);
+      } else {
+        // non-modular: captive cable bundle exits the steel box
+        for (let i = 0; i < 6; i += 1) {
+          const exit = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.012), this.mat(0x2b302e, { roughness: 0.8 }));
+          exit.position.set(-0.13 + i * 0.052, -0.015, 0.14);
+          v.add(exit);
+          ports.push(exit);
+        }
+        for (let i = 0; i < 3; i += 1) {
+          const cable = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 14, Math.PI * 1.2), this.mat(0x3a3f3d, { roughness: 0.85 }));
+          cable.position.set(-0.1 + i * 0.045, -0.03, 0.145);
+          cable.rotation.y = Math.PI / 2;
+          v.add(cable);
+        }
+      }
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), new THREE.MeshBasicMaterial({ color: 0x74dbc1 }));
+      led.position.set(0.145, 0.03, 0.14);
+      v.add(led);
+      this.psuLed = led;
+      v.userData.led = led;
+      const labelMat = this.makeTextSprite(modular ? '80+ GOLD 750W' : '500W STANDARD', modular ? '#8a6b2e' : '#5c625f', '#fff2d9');
+      labelMat.scale.set(0.2, 0.045, 1);
+      labelMat.position.set(0.03, -0.075, 0.139);
+      v.add(labelMat);
+      v.userData.modular = modular;
+      v.userData.ports = ports;
+      return v;
+    };
+
+    this.psuVariants.plain = buildVariant(false);
+    this.psuVariants.modular = buildVariant(true);
+    this.psuPorts = this.psuVariants.modular.userData.ports;
+    Object.values(this.psuVariants).forEach((variant) => {
+      variant.userData.ports.forEach((port, i) => { if (i < 3) this.addPickable(port, 'cable'); });
+    });
     return group;
   }
 
@@ -1321,6 +1527,13 @@ export class Workbench3D {
       this.showToast('Tidak ada pekerjaan.', 'bad');
       return;
     }
+    const tier = job.mode === 'repair'
+      ? (job.station?.customRig ? 'high' : job.station?.tier === 'vip' ? 'mid' : 'budget')
+      : (job.order?.target === 'Rig Gaming' || job.order?.target === 'Rig Editing' ? 'high'
+        : job.order?.target === 'Rig Warnet' ? 'mid' : 'budget');
+    this.applyHardwareTier(tier);
+    const psuStep = this.steps.find((step) => step.action === 'install-psu');
+    if (psuStep) psuStep.label = tier === 'budget' ? 'Pasang PSU standar 500W' : 'Pasang PSU modular';
     if (job.mode === 'repair') this.setupRepair(job.station);
     else this.setupBuild(job.order);
     this.applyHeader();
@@ -1377,10 +1590,6 @@ export class Workbench3D {
 
   setupBuild(order) {
     this.trayGroup.visible = true;
-    const aio = order.target === 'Rig Gaming' || order.target === 'Rig Editing';
-    this.coolerType = aio ? 'aio' : 'tower';
-    this.coolerTower.visible = !aio;
-    this.coolerAIO.visible = aio;
     const part = this.parts;
     part.cpu.visible = true;
     part.cpu.position.copy(TRAY.cpu);
@@ -1417,10 +1626,6 @@ export class Workbench3D {
 
   setupRepair(station) {
     this.trayGroup.visible = true;
-    const aio = station.tier === 'vip';
-    this.coolerType = aio ? 'aio' : 'tower';
-    this.coolerTower.visible = !aio;
-    this.coolerAIO.visible = aio;
     const types = this.faultTypes;
     const part = this.parts;
     part.cpu.visible = true;
@@ -2195,6 +2400,12 @@ export class Workbench3D {
       const button = document.getElementById(id);
       if (button) bind(button, 'click', () => this.setCameraPreset(preset));
     });
+    const xrayButton = document.getElementById('wb-xray');
+    if (xrayButton) {
+      xrayButton.classList.remove('is-active');
+      xrayButton.setAttribute('aria-pressed', 'false');
+      bind(xrayButton, 'click', () => this.toggleXray());
+    }
   }
 
   resize() {
@@ -2297,7 +2508,7 @@ export class Workbench3D {
       if (!node?.userData.workbenchKey) continue;
       let visible = true;
       let walk = hit.object;
-      while (walk && walk !== node.parent) {
+      while (walk && walk !== this.root) {
         if (!walk.visible) { visible = false; break; }
         walk = walk.parent;
       }

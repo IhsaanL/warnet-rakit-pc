@@ -75,6 +75,7 @@ const dom = {
   btnNewGame: $('btn-new-game'),
   btnContinue: $('btn-continue-save'),
   toastStack: $('toast-stack'),
+  btnHideUi: $('btn-hide-ui'),
   btnPost: $('wb-post'),
   btnBenchmark: $('wb-benchmark'),
   btnExit: $('wb-exit'),
@@ -93,6 +94,7 @@ let saveClock = 0;
 let lastFrame = performance.now();
 let started = false;
 let loadingDone = false;
+let uiHidden = false;
 
 /* ---------------- toast + hud ---------------- */
 function toast(text, tone = '') {
@@ -1034,6 +1036,19 @@ function enterGame(reset) {
   audio.play('bell');
 }
 
+/* ---------------- hide UI ---------------- */
+function toggleUi(force) {
+  uiHidden = typeof force === 'boolean' ? force : !uiHidden;
+  document.body.classList.toggle('ui-hidden', uiHidden);
+  if (dom.btnHideUi) {
+    dom.btnHideUi.setAttribute('aria-pressed', String(uiHidden));
+    dom.btnHideUi.setAttribute('aria-label', uiHidden ? 'Tampilkan UI' : 'Sembunyikan UI');
+    dom.btnHideUi.title = uiHidden ? 'Tampilkan UI (H)' : 'Sembunyikan UI (H)';
+    dom.btnHideUi.textContent = uiHidden ? '🙈' : '👁️';
+  }
+  audio.play('click');
+}
+
 /* ---------------- events ---------------- */
 dom.btnFloorMode?.addEventListener('click', () => {
   if (mode === 'workbench') {
@@ -1064,6 +1079,7 @@ dom.btnCallCustomer?.addEventListener('click', callCustomer);
 dom.btnCleanAll?.addEventListener('click', cleanLight);
 dom.btnNewGame?.addEventListener('click', () => enterGame(true));
 dom.btnContinue?.addEventListener('click', () => enterGame(false));
+dom.btnHideUi?.addEventListener('click', toggleUi);
 
 $('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden = true; });
 $('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });
@@ -1189,6 +1205,17 @@ dom.btnBenchmark?.addEventListener('click', () => workbench?.runBenchmark());
 dom.btnExit?.addEventListener('click', () => closeWorkbench());
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'h' || event.key === 'H') {
+    if (!started || event.ctrlKey || event.metaKey || event.altKey) return;
+    const tag = event.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return;
+    const modalOpen = [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
+      .some((modal) => modal && !modal.hidden);
+    if (modalOpen) return;
+    event.preventDefault();
+    toggleUi();
+    return;
+  }
   if (event.key !== 'Escape' || !started) return;
   if (powerGame.isOpen()) { powerGame.close(true); return; }
   if (lanGame.isOpen()) { lanGame.close(true); return; }
@@ -1224,7 +1251,10 @@ if (dom.warnetCanvas) {
     onOpenWorkbench: openJobs,
   });
 }
-if (new URLSearchParams(location.search).has('debug')) window.__warnet = warnet;
+if (new URLSearchParams(location.search).has('debug')) {
+  window.__warnet = warnet;
+  Object.defineProperty(window, '__warnetBench', { get: () => workbench });
+}
 renderJobs();
 renderShop();
 renderFurniture();

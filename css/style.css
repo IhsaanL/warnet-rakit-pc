@@ -1168,6 +1168,12 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
 .wb-cam-btn:hover { background: #fffdf5; transform: translateY(-1px); }
 .wb-cam-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 #e6cca6; }
 .wb-cam-btn:focus-visible { outline: 3px solid #4fbfd4; outline-offset: 2px; }
+.wb-xray-btn.is-active {
+  background: #d9f5ee;
+  border-color: #7fcdbb;
+  box-shadow: 0 2px 0 #7fcdbb, inset 0 0 0 1px rgba(127, 205, 187, .3);
+  color: #2f7a69;
+}
 
 .wb-part-tooltip {
   position: fixed;
@@ -1547,4 +1553,54 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
   .lan-jack { width: 52px; height: 86px; }
   .lan-board { gap: 6px; }
   .lan-node { padding: 7px 8px; font-size: 10px; }
+}
+
+/* ---------- hide UI ---------- */
+.hide-ui-btn {
+  position: fixed;
+  z-index: 70;
+  right: 10px;
+  bottom: 10px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1.5px solid rgba(205, 168, 120, .75);
+  border-radius: 12px;
+  background: rgba(255, 250, 238, .82);
+  box-shadow: 0 3px 0 rgba(170, 116, 68, .22);
+  font-size: 15px;
+  cursor: pointer;
+  opacity: .82;
+  backdrop-filter: blur(6px);
+  transition: opacity .16s ease, transform .12s ease;
+}
+.hide-ui-btn:hover { opacity: 1; transform: translateY(-1px); }
+.hide-ui-btn:focus-visible { outline: 3px solid #4fbfd4; outline-offset: 2px; }
+body.ui-hidden .topbar,
+body.ui-hidden .floor-status,
+body.ui-hidden .event-feed,
+body.ui-hidden .floor-actions,
+body.ui-hidden .legend,
+body.ui-hidden .floor-switch,
+body.ui-hidden .tournament-banner,
+body.ui-hidden .side-panel,
+body.ui-hidden .wb-head,
+body.ui-hidden .wb-camera,
+body.ui-hidden .wb-left,
+body.ui-hidden .wb-right,
+body.ui-hidden .wb-step-badge,
+body.ui-hidden .wb-tipbar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease;
+}
+body.ui-hidden .hide-ui-btn { opacity: .38; }
+body.ui-hidden .hide-ui-btn:hover { opacity: .85; }
+
+@media (max-width: 560px) {
+  .hide-ui-btn { top: 60px; right: 8px; bottom: auto; width: 30px; height: 30px; font-size: 13px; }
+  .floor-actions { gap: 6px; padding: 5px; max-width: calc(100% - 16px); }
+  .floor-actions .btn { font-size: 9px; padding: 5px 7px; }
 }
