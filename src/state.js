@@ -1,8 +1,32 @@
 /* Game economy, warnet stations, furniture, inventory, customer jobs, persistence. */
 const SAVE_KEY = 'warnet_sim_save_v3';
 const SAVE_VERSION = 3;
+const GRAPHICS_KEY = 'warnet_graphics_quality';
+const GRAPHICS_LEVELS = ['low', 'medium', 'high'];
 const ROOM_UPGRADE_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs', 'snack', 'ups'];
 const DECOR_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'];
+
+/* One source of truth for the HUD, 2.5D canvas, and WebGL bench. */
+export const GRAPHICS = {
+  low: { label: 'Low', dpr: 1, shadows: false, lightPools: false, traffic: 2, pedestrians: 2, particles: 0.3, aa: false, webglShadows: false },
+  medium: { label: 'Med', dpr: 1.25, shadows: true, lightPools: true, traffic: 4, pedestrians: 4, particles: 1, aa: true, webglShadows: true },
+  high: { label: 'High', dpr: 'native', shadows: true, lightPools: true, traffic: 6, pedestrians: 7, particles: 1, aa: true, webglShadows: true },
+};
+
+export function getGraphicsQuality() {
+  try {
+    const saved = localStorage.getItem(GRAPHICS_KEY);
+    return GRAPHICS_LEVELS.includes(saved) ? saved : 'medium';
+  } catch {
+    return 'medium';
+  }
+}
+
+export function setGraphicsQuality(level) {
+  const next = GRAPHICS_LEVELS.includes(level) ? level : 'medium';
+  try { localStorage.setItem(GRAPHICS_KEY, next); } catch { /* storage may be blocked */ }
+  return next;
+}
 
 export const POWER_BASE_WATTS = 1300;
 export const POWER_STEPS = [
@@ -28,6 +52,10 @@ export const STAFF_TYPES = [
     id: 'technician', emoji: '🧑‍🔧', name: 'Teknisi Junior', fee: 600000, wage: 80000,
     desc: 'Otomatis reboot Wi-Fi putus, colok kabel LAN longgar, dan bersihkan debu ringan.',
   },
+  {
+    id: 'senior', emoji: '🧑‍🔧', name: 'Teknisi Senior', fee: 2400000, wage: 160000,
+    desc: 'Servis semua kerusakan hardware dalam 10 detik. Memakai kas spare part, pesanan rakit tetap manual.',
+  },
 ];
 
 export const CUSTOMER_NAMES = [
@@ -51,6 +79,13 @@ export const FAULT_TYPES = {
   psu: { label: 'PSU bermasalah', icon: '⚡', fee: 1490 },
   ram: { label: 'RAM bermasalah', icon: '🧠', fee: 1150 },
   bsod: { label: 'Blue screen!', icon: '💙', fee: 1280 },
+};
+
+export const TOURNAMENT = {
+  duration: 60,
+  minBooths: 4,
+  baseReward: 750000,
+  boothReward: 150000,
 };
 
 /* Per-room furniture. Each id is also the upgrade flag used by the 2D renderer. */
@@ -86,36 +121,30 @@ export const ROOM_UPGRADES = [
 ];
 
 const STATION_DEFS = [
-  {
-    id: 's1', slot: 1, name: 'Bilik Reguler 1', tier: 'standard', rate: 8000,
-    furniturePrice: 400000, pcPrice: 900000,
-  },
-  {
-    id: 's2', slot: 2, name: 'Bilik Reguler 2', tier: 'standard', rate: 8000,
-    furniturePrice: 400000, pcPrice: 900000,
-  },
-  {
-    id: 's3', slot: 3, name: 'Bilik Reguler 3', tier: 'standard', rate: 8000,
-    furniturePrice: 400000, pcPrice: 900000,
-  },
-  {
-    id: 's4', slot: 4, name: 'Bilik Reguler 4', tier: 'standard', rate: 8000,
-    furniturePrice: 400000, pcPrice: 900000,
-  },
-  {
-    id: 's5', slot: 5, name: 'Bilik VIP 5', tier: 'vip', rate: 12000,
-    furniturePrice: 650000, pcPrice: 1400000,
-  },
-  {
-    id: 's6', slot: 6, name: 'Bilik VIP 6', tier: 'vip', rate: 12000,
-    furniturePrice: 650000, pcPrice: 1400000,
-  },
+  ...[1, 2, 3, 4].map((slot) => ({
+    id: `s${slot}`, slot, name: `Bilik Reguler ${slot}`, tier: 'standard', rate: 8000,
+    furniturePrice: 400000, pcPrice: 900000, floor: 1, expansion: null,
+  })),
+  ...[5, 6].map((slot) => ({
+    id: `s${slot}`, slot, name: `Bilik VIP ${slot}`, tier: 'vip', rate: 12000,
+    furniturePrice: 650000, pcPrice: 1400000, floor: 1, expansion: null,
+  })),
+  ...[7, 8, 9, 10].map((slot) => ({
+    id: `s${slot}`, slot, name: `Bilik Reguler ${slot}`, tier: 'standard', rate: 8000,
+    furniturePrice: 350000, pcPrice: 900000, floor: 1, expansion: 'side',
+  })),
+  ...Array.from({ length: 6 }, (_, index) => ({
+    id: `v2-${index + 1}`, slot: index + 1, name: `Bilik VIP Esports ${index + 1}`,
+    tier: 'vip', rate: 12000, furniturePrice: 800000, pcPrice: 1800000,
+    floor: 2, expansion: 'floor2',
+  })),
 ];
 
 const BOOTH_FURNITURE_ITEMS = STATION_DEFS.map((station) => ({
   id: `booth-${station.id}`,
   kind: 'booth',
   stationId: station.id,
+  expansion: station.expansion,
   emoji: station.tier === 'vip' ? '👑' : '🪑',
   name: `Meja & Kursi ${station.name}`,
   price: station.furniturePrice,
@@ -125,6 +154,16 @@ const BOOTH_FURNITURE_ITEMS = STATION_DEFS.map((station) => ({
 }));
 
 const ROOM_FURNITURE_ITEMS = [
+  {
+    id: 'expansion-side', kind: 'room', special: 'expansion', expansion: 'side',
+    emoji: '🏬', name: 'Akuisisi Ruko Sebelah', price: 8500000,
+    desc: 'Beli ruko sebelah: 4 bilik tambahan + sofa tunggu. Dinding kanan dibuka.',
+  },
+  {
+    id: 'expansion-floor2', kind: 'room', special: 'expansion', expansion: 'floor2',
+    emoji: '🏗️', name: 'Bangun Lantai 2', price: 15000000,
+    desc: 'Bangun lantai 2 berisi 6 bilik VIP esports. Butuh ruko sebelah dulu.',
+  },
   {
     id: 'router', kind: 'room', special: 'router', emoji: '📶', name: 'Router Wi-Fi',
     price: 180000, desc: 'Wajib untuk pelanggan online. Tanpa router, warnet belum bisa melayani game online.',
@@ -155,6 +194,30 @@ export const SHOP_ITEMS = [
   {
     id: 'caseFan', emoji: '🌀', name: 'Fan RGB Cozy', price: 3200,
     desc: 'Upgrade pendinginan satu PC. Kondisi +25 dan tarif naik sedikit.', repeat: true,
+  },
+  {
+    id: 'aio240', kind: 'hardware', emoji: '❄️', name: 'AIO 240mm ARGB', price: 1450000,
+    desc: 'Stok cooler AIO 240mm: pompa menyala, tabung braided, radiator berusuk.', repeat: true,
+  },
+  {
+    id: 'aio360', kind: 'hardware', emoji: '🌊', name: 'AIO 360mm ARGB', price: 2100000,
+    desc: 'Stok AIO 360mm untuk rig flagship. Tiga fan radiator dan pompa RGB.', repeat: true,
+  },
+  {
+    id: 'gpuTriple', kind: 'hardware', emoji: '🎮', name: 'GPU Triple-Fan Flagship', price: 4800000,
+    desc: 'Stok kartu grafis shroud angular, backplate, RGB, dan tiga fan berputar.', repeat: true,
+  },
+  {
+    id: 'nvmeHeatsink', kind: 'hardware', emoji: '💾', name: 'SSD NVMe Heatsink', price: 850000,
+    desc: 'Stok M.2 NVMe dengan heatsink aluminium berusuk.', repeat: true,
+  },
+  {
+    id: 'ddr5Rgb', kind: 'hardware', emoji: '🧠', name: 'RAM DDR5 RGB Kit', price: 1250000,
+    desc: 'Stok kit DDR5 dengan diffuser RGB dan heatsink pastel.', repeat: true,
+  },
+  {
+    id: 'psuGold', kind: 'hardware', emoji: '🔌', name: 'PSU 80+ Gold Modular', price: 1150000,
+    desc: 'Stok PSU modular bersertifikat 80+ Gold dengan port kabel modular.', repeat: true,
   },
 ];
 
@@ -211,14 +274,19 @@ export function defaultState() {
     buildsDone: 0,
     warnetName: 'Warnet Cozy',
     pricing: { ...BASE_PRICES },
-    staff: { operator: false, technician: false },
+    staff: { operator: false, technician: false, senior: false },
     decorOff: {},
+    expansions: { side: false, floor2: false },
     stations: makeStations(),
     router: { owned: false, online: false, drops: 0 },
     maxPowerWatts: POWER_BASE_WATTS,
     powerTripped: false,
     upgrades: Object.fromEntries(ROOM_UPGRADE_KEYS.map((key) => [key, false])),
-    inventory: { customRig: 0, caseFan: 0 },
+    inventory: {
+      customRig: 0, caseFan: 0, aio240: 0, aio360: 0, gpuTriple: 0,
+      nvmeHeatsink: 0, ddr5Rgb: 0, psuGold: 0,
+    },
+    tournament: { active: false, remaining: 0, startedAt: 0, lastResult: null },
     buildOrders: BUILD_TEMPLATES.slice(0, 3).map((o) => ({ ...o })),
     activeOrderId: null,
     savedAt: Date.now(),
@@ -252,6 +320,8 @@ function loadGame() {
     merged.pricing = { ...fresh.pricing, ...(parsed.pricing || {}) };
     merged.staff = { ...fresh.staff, ...(parsed.staff || {}) };
     merged.decorOff = { ...fresh.decorOff, ...(parsed.decorOff || {}) };
+    merged.expansions = { ...fresh.expansions, ...(parsed.expansions || {}) };
+    merged.tournament = { ...fresh.tournament };
     const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
     merged.maxPowerWatts = validWatts ? Number(parsed.maxPowerWatts) : POWER_BASE_WATTS;
     merged.powerTripped = false;
@@ -276,6 +346,15 @@ function loadGame() {
         next.income = 0;
       }
       return next;
+    });
+    merged.stations.forEach((station) => {
+      if (!station.expansion || merged.expansions[station.expansion]) return;
+      station.owned = false;
+      station.hasPC = false;
+      station.customer = null;
+      station.faults = [];
+      station.minutes = 0;
+      station.income = 0;
     });
     merged.buildOrders = Array.isArray(parsed.buildOrders) && parsed.buildOrders.length
       ? parsed.buildOrders : fresh.buildOrders;
@@ -359,6 +438,7 @@ export function currentWatts() {
   if (decorVisible('neon')) watts += 70;
   if (decorVisible('snack')) watts += 175;
   if (state.router.owned) watts += 18;
+  if (state.tournament?.active) watts += state.stations.filter(stationIsActive).length * 45;
   return watts;
 }
 
@@ -410,6 +490,17 @@ function clampNumber(value, min, max) {
 export function comfortRating() {
   const score = ['ac', 'fan', 'rug', 'poster', 'neon'].filter(decorVisible).length;
   return 1 + score * 0.35;
+}
+
+/* Active PCs heat the room; AC and fans fight back. Drives happiness decay in the 2D sim. */
+export function roomTemperature() {
+  const active = state.stations.filter(stationIsActive).length;
+  let temp = 26.8 + active * 0.5;
+  if (decorVisible('ac')) temp -= 5.4;
+  if (decorVisible('fan')) temp -= 1.7;
+  if (state.expansions?.floor2) temp -= 0.6;
+  if (state.tournament?.active) temp += 1.4;
+  return Math.round(clampNumber(temp, 17, 40) * 10) / 10;
 }
 
 export function stationHasFreeBooth() {
@@ -508,6 +599,14 @@ export function buyFurnitureItem(itemId) {
   if (item.kind === 'booth') {
     const station = state.stations.find((entry) => entry.id === item.stationId);
     if (!station) return { ok: false, message: 'Bilik tidak ditemukan.' };
+    if (item.expansion && !state.expansions[item.expansion]) {
+      return {
+        ok: false,
+        message: item.expansion === 'floor2'
+          ? 'Bangun Lantai 2 dulu sebelum membeli bilik esports.'
+          : 'Akuisisi Ruko Sebelah dulu sebelum membeli bilik tambahan.',
+      };
+    }
     if (station.owned) return { ok: false, message: 'Meja & kursi bilik ini sudah terpasang.' };
     if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk meja & kursi.' };
     spendCash(item.price);
@@ -535,6 +634,23 @@ export function buyFurnitureItem(itemId) {
     saveGame();
     return { ok: true, message: 'Router Wi-Fi aktif. Pelanggan online bisa datang!' };
   }
+  if (item.special === 'expansion') {
+    const key = item.expansion;
+    if (state.expansions[key]) return { ok: false, message: 'Ekspansi ini sudah selesai dibangun.' };
+    if (key === 'floor2' && !state.expansions.side) {
+      return { ok: false, message: 'Akuisisi Ruko Sebelah dulu, baru bangun lantai 2.' };
+    }
+    if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk ekspansi ruko.' };
+    spendCash(item.price);
+    state.expansions[key] = true;
+    saveGame();
+    return {
+      ok: true,
+      message: key === 'side'
+        ? '🏬 Ruko sebelah jadi! 4 bilik baru dan sofa tunggu siap dipakai.'
+        : '🏗️ Lantai 2 berdiri! 6 bilik VIP esports siap diisi.',
+    };
+  }
   const upgradeKey = item.upgrade || item.id;
   if (state.upgrades[upgradeKey]) return { ok: false, message: 'Furniture ini sudah terpasang.' };
   if (state.cash < item.price) return { ok: false, message: 'Uang belum cukup untuk furniture ini.' };
@@ -547,6 +663,9 @@ export function buyFurnitureItem(itemId) {
 export function installBoothPC(stationId) {
   const station = state.stations.find((entry) => entry.id === stationId);
   if (!station) return { ok: false, message: 'Bilik tidak ditemukan.' };
+  if (station.expansion && !state.expansions[station.expansion]) {
+    return { ok: false, message: 'Bilik ini butuh ekspansi ruko dulu.' };
+  }
   if (!station.owned) return { ok: false, message: 'Beli meja & kursi bilik dulu.' };
   if (station.hasPC) return { ok: false, message: 'PC sudah terpasang di bilik ini.' };
   const price = station.pcPrice || 900000;
@@ -582,6 +701,7 @@ export function installCaseFan(stationId) {
 export function setStationTier(stationId, tier) {
   const station = state.stations.find((s) => s.id === stationId);
   if (!station || !station.owned) return { ok: false, message: 'Beli meja & kursi bilik dulu.' };
+  if (station.floor === 2) return { ok: false, message: 'Bilik lantai 2 khusus VIP esports.' };
   const nextTier = tier === 'vip' ? 'vip' : 'standard';
   if (station.tier === nextTier) return { ok: false, message: 'Bilik sudah bertipe itu.' };
   station.tier = nextTier;
@@ -660,6 +780,8 @@ export function buyShopItem(itemId) {
     state.inventory.customRig += 1;
   } else if (itemId === 'caseFan') {
     state.inventory.caseFan = (state.inventory.caseFan || 0) + 1;
+  } else if (item.kind === 'hardware') {
+    state.inventory[itemId] = (state.inventory[itemId] || 0) + 1;
   }
   saveGame();
   return { ok: true, message: `${item.name} berhasil dibeli!` };
@@ -729,4 +851,71 @@ export function nextDay() {
   if (wages > 0) state.cash = Math.max(0, state.cash - wages);
   saveGame();
   return { bonus, wages };
+}
+
+/* 60-second high-load esports event. Unlocks once the ruko has been expanded. */
+export function tournamentUnlocked() {
+  return Boolean(state.expansions?.side || state.expansions?.floor2);
+}
+
+export function tournamentReady() {
+  if (!tournamentUnlocked()) {
+    return { ok: false, message: 'Turnamen terbuka setelah ekspansi ruko dibeli.' };
+  }
+  const active = state.stations.filter(stationIsActive);
+  if (active.length < TOURNAMENT.minBooths) {
+    return { ok: false, message: `Butuh minimal ${TOURNAMENT.minBooths} bilik aktif untuk turnamen.` };
+  }
+  return { ok: true, message: 'Turnamen siap dimulai.' };
+}
+
+export function startTournament() {
+  if (state.tournament?.active) {
+    return { ok: false, message: 'Turnamen sedang berjalan.' };
+  }
+  const ready = tournamentReady();
+  if (!ready.ok) return ready;
+  if (state.powerTripped) {
+    return { ok: false, message: 'Listrik mati. Reset MCB dulu sebelum turnamen.' };
+  }
+  state.tournament = {
+    active: true,
+    remaining: TOURNAMENT.duration,
+    startedAt: Date.now(),
+    lastResult: null,
+  };
+  saveGame();
+  return { ok: true, message: '🏆 Turnamen dimulai! 60 detik beban tinggi untuk semua bilik.' };
+}
+
+export function tickTournament(dt) {
+  const game = state.tournament;
+  if (!game?.active) return null;
+  game.remaining = Math.max(0, game.remaining - dt);
+  if (game.remaining > 0) return null;
+  game.active = false;
+  const active = state.stations.filter(stationIsActive);
+  const faults = active.reduce((sum, station) => sum + station.faults.length, 0);
+  const success = !state.powerTripped
+    && faults === 0
+    && active.length >= TOURNAMENT.minBooths
+    && currentWatts() <= state.maxPowerWatts;
+  const cash = success
+    ? TOURNAMENT.baseReward + TOURNAMENT.boothReward * active.length
+    : 50000;
+  const reputation = success ? 0.45 : -0.05;
+  addCash(cash);
+  state.reputation = clampNumber(state.reputation + reputation, 1, 5);
+  const result = {
+    success,
+    cash,
+    reputation,
+    booths: active.length,
+    faults,
+    powerTripped: state.powerTripped,
+  };
+  game.lastResult = result;
+  game.remaining = 0;
+  saveGame();
+  return result;
 }

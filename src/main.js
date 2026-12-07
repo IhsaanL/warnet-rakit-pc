@@ -7,6 +7,8 @@ import {
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
   setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
+  GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
+  TOURNAMENT,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -35,6 +37,15 @@ const dom = {
   btnFurniture: $('btn-furniture'),
   btnManage: $('btn-manage'),
   btnStaff: $('btn-staff'),
+  btnGraphics: $('btn-graphics'),
+  graphicsLabel: $('graphics-label'),
+  floorSwitch: $('floor-switch'),
+  btnFloor1: $('btn-floor-1'),
+  btnFloor2: $('btn-floor-2'),
+  btnTournament: $('btn-tournament'),
+  tournamentBanner: $('tournament-banner'),
+  tournamentText: $('tournament-text'),
+  tournamentFill: $('tournament-fill'),
   btnSound: $('btn-sound'),
   btnHelp: $('btn-help'),
   btnCallCustomer: $('btn-call-customer'),
@@ -75,6 +86,7 @@ let workbench = null;
 let workbenchJob = null;
 let closeJobTimer = 0;
 let selectedStationId = null;
+let currentFloor = 1;
 let dayClock = 0;
 let hudClock = 0;
 let saveClock = 0;
@@ -110,6 +122,8 @@ function refreshHud() {
       ? 'Mati lampu — reset MCB di dinding'
       : `Beban listrik ${watts}W dari ${state.maxPowerWatts}W`;
   }
+  refreshTournamentUi();
+  refreshFloorSwitch();
 }
 
 function refreshSound() {
@@ -118,6 +132,86 @@ function refreshSound() {
   dom.btnSound.setAttribute('aria-label', audio.enabled ? 'Matikan suara' : 'Nyalakan suara');
   dom.btnSound.setAttribute('aria-pressed', String(audio.enabled));
   dom.btnSound.title = audio.enabled ? 'Suara aktif' : 'Suara mati';
+}
+
+/* ---------------- graphics / floor / tournament ---------------- */
+const QUALITY_ORDER = ['low', 'medium', 'high'];
+
+function refreshGraphicsUi() {
+  const quality = getGraphicsQuality();
+  const label = GRAPHICS[quality].label;
+  if (dom.graphicsLabel) dom.graphicsLabel.textContent = `Grafik: ${label}`;
+  if (dom.btnGraphics) {
+    dom.btnGraphics.title = `Kualitas grafik: ${label}. Klik untuk ganti Low / Med / High.`;
+    dom.btnGraphics.setAttribute('aria-label', `Kualitas grafik ${label}`);
+  }
+}
+
+function cycleGraphics() {
+  const current = getGraphicsQuality();
+  const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(current) + 1) % QUALITY_ORDER.length];
+  setGraphicsQuality(next);
+  warnet?.applyGraphics();
+  refreshGraphicsUi();
+  audio.play('click');
+  toast(`🎛️ Grafik ${GRAPHICS[next].label}. ${next === 'low' ? 'Ringan untuk HP.' : next === 'high' ? 'Bayangan & partikel penuh.' : 'Seimbang.'}`, '');
+}
+
+function refreshFloorSwitch() {
+  const unlocked = Boolean(state.expansions?.floor2);
+  if (dom.floorSwitch) dom.floorSwitch.hidden = !unlocked;
+  if (!unlocked) currentFloor = 1;
+  dom.btnFloor1?.classList.toggle('is-active', currentFloor === 1);
+  dom.btnFloor2?.classList.toggle('is-active', currentFloor === 2);
+  if (dom.btnFloor1) dom.btnFloor1.setAttribute('aria-pressed', String(currentFloor === 1));
+  if (dom.btnFloor2) dom.btnFloor2.setAttribute('aria-pressed', String(currentFloor === 2));
+}
+
+function switchFloor(floor) {
+  if (floor === 2 && !state.expansions?.floor2) {
+    toast('🏗️ Bangun Lantai 2 dulu di Furnitur & Ruko.', 'bad');
+    return;
+  }
+  if (currentFloor === floor) return;
+  currentFloor = floor;
+  warnet?.setFloor(floor);
+  selectedStationId = null;
+  if (dom.stationPanel) dom.stationPanel.hidden = true;
+  refreshFloorSwitch();
+  refreshHud();
+  toast(floor === 2 ? '👑 Lantai 2 · VIP Esports.' : '🏡 Lantai 1 · bilik reguler & VIP.', '');
+}
+
+function refreshTournamentUi() {
+  const active = Boolean(state.tournament?.active);
+  if (dom.btnTournament) {
+    const unlocked = tournamentUnlocked();
+    dom.btnTournament.textContent = active ? '🏆 Turnamen berjalan' : unlocked ? '🏆 Turnamen' : '🔒 Turnamen';
+    dom.btnTournament.title = active
+      ? 'Turnamen sedang berlangsung.'
+      : unlocked ? 'Mulai turnamen 60 detik untuk semua bilik.' : 'Butuh ekspansi ruko untuk membuka turnamen.';
+    dom.btnTournament.classList.toggle('is-active', active);
+  }
+  if (dom.tournamentBanner) dom.tournamentBanner.hidden = !active;
+  if (!active) return;
+  const remaining = Math.max(0, state.tournament.remaining);
+  if (dom.tournamentText) dom.tournamentText.textContent = `🏆 Turnamen · ${Math.ceil(remaining)}s`;
+  if (dom.tournamentFill) {
+    dom.tournamentFill.style.width = `${Math.max(0, Math.min(100, (remaining / (TOURNAMENT.duration || 60)) * 100))}%`;
+  }
+}
+
+function startTournamentEvent() {
+  const result = startTournament();
+  toast(result.message, result.ok ? 'good' : 'bad');
+  if (!result.ok) {
+    audio.play('error');
+    refreshTournamentUi();
+    return;
+  }
+  audio.play('bell');
+  refreshTournamentUi();
+  refreshHud();
 }
 
 /* ---------------- modals ---------------- */
@@ -429,9 +523,7 @@ function renderShop() {
   if (!dom.shopGrid) return;
   dom.shopGrid.innerHTML = SHOP_ITEMS.map((item) => {
     const owned = !item.repeat && Boolean(state.upgrades[item.id]);
-    const stock = item.id === 'customRig'
-      ? (state.inventory.customRig || 0)
-      : item.id === 'caseFan' ? (state.inventory.caseFan || 0) : 0;
+    const stock = item.repeat ? (state.inventory[item.id] || 0) : 0;
     const stockText = item.repeat && stock > 0 ? ` · stok ${stock}` : '';
     return `
       <article class="shop-item">
@@ -468,8 +560,17 @@ function renderFurniture(message = '') {
     let dataset = `data-buy-furniture="${item.id}"`;
     let tone = 'btn-wood';
     let badge = item.kind === 'booth' ? 'Bilik' : 'Ruko';
+    const expansionLocked = item.kind !== 'room' && Boolean(item.expansion && !state.expansions?.[item.expansion]);
+    const sideMissing = item.kind !== 'room' && item.expansion === 'floor2' && !state.expansions?.side;
 
-    if (item.kind === 'booth') {
+    if (expansionLocked) {
+      owned = false;
+      action = sideMissing ? 'Butuh Ruko' : 'Terkunci';
+      price = 0;
+      disabled = true;
+      tone = 'btn-soft';
+      badge = 'Ekspansi';
+    } else if (item.kind === 'booth') {
       const station = state.stations.find((entry) => entry.id === item.stationId);
       if (station?.hasPC) {
         owned = true;
@@ -484,6 +585,14 @@ function renderFurniture(message = '') {
         dataset = `data-install-pc="${station.id}"`;
         tone = 'btn-mint';
       }
+    } else if (item.special === 'expansion') {
+      const blockedBySide = item.expansion === 'floor2' && !state.expansions?.side;
+      owned = Boolean(state.expansions?.[item.expansion]);
+      badge = 'Ekspansi';
+      action = owned ? 'Selesai' : blockedBySide ? 'Butuh Ruko' : 'Bangun';
+      disabled = owned || blockedBySide;
+      tone = owned ? 'btn-mint' : 'btn-orange';
+      if (owned) price = 0;
     } else if (item.special === 'router') {
       owned = state.router.owned;
       action = owned ? 'Terpasang' : 'Beli';
@@ -538,6 +647,7 @@ function buyFurniture(itemId) {
   if (result.ok) {
     audio.play('cash');
     refreshHud();
+    refreshFloorSwitch();
     renderFurniture(result.message);
     if (selectedStationId) {
       const station = state.stations.find((entry) => entry.id === selectedStationId);
@@ -865,11 +975,16 @@ function startLoading() {
 function resetRuntime(message) {
   if (mode === 'workbench') closeWorkbench(true);
   selectedStationId = null;
+  currentFloor = 1;
   dayClock = 0;
   powerGame.close();
   lanGame.close();
   closeModals();
   if (dom.stationPanel) dom.stationPanel.hidden = true;
+  warnet?.setFloor(1);
+  refreshGraphicsUi();
+  refreshFloorSwitch();
+  refreshTournamentUi();
   const feed = $('event-feed');
   if (feed) feed.replaceChildren();
   if (warnet) {
@@ -934,6 +1049,10 @@ dom.btnShop?.addEventListener('click', openShop);
 dom.btnFurniture?.addEventListener('click', openFurniture);
 dom.btnManage?.addEventListener('click', openManage);
 dom.btnStaff?.addEventListener('click', openStaff);
+dom.btnGraphics?.addEventListener('click', cycleGraphics);
+dom.btnFloor1?.addEventListener('click', () => switchFloor(1));
+dom.btnFloor2?.addEventListener('click', () => switchFloor(2));
+dom.btnTournament?.addEventListener('click', startTournamentEvent);
 dom.btnHelp?.addEventListener('click', openHelp);
 dom.btnSound?.addEventListener('click', () => {
   audio.init();
@@ -1086,6 +1205,9 @@ window.addEventListener('keydown', (event) => {
 ensureBuildOrders();
 refreshHud();
 refreshSound();
+refreshGraphicsUi();
+refreshFloorSwitch();
+refreshTournamentUi();
 if (dom.warnetCanvas) {
   warnet = createWarnet(dom.warnetCanvas, {
     onToast: toast,
@@ -1102,6 +1224,7 @@ if (dom.warnetCanvas) {
     onOpenWorkbench: openJobs,
   });
 }
+if (new URLSearchParams(location.search).has('debug')) window.__warnet = warnet;
 renderJobs();
 renderShop();
 renderFurniture();

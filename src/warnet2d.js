@@ -3,7 +3,8 @@ import {
   state, addCash, formatRupiah, hourlyRate, makeCustomer, seatCustomer,
   settleCustomer, rollFault, saveGame, stationIsActive, comfortRating,
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
-  currentWatts, tripPower, restorePower,
+  currentWatts, tripPower, restorePower, roomTemperature,
+  tickTournament, GRAPHICS, getGraphicsQuality,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -21,6 +22,18 @@ const BOOTH_LAYOUT = {
   s4: { x: 3.9, y: 4.35 },
   s5: { x: 6.75, y: 4.35 },
   s6: { x: 9.55, y: 4.35 },
+  s7: { x: 11.7, y: 1.9 },
+  s8: { x: 13.55, y: 1.9 },
+  s9: { x: 11.7, y: 4.75 },
+  s10: { x: 13.55, y: 4.75 },
+};
+const FLOOR2_LAYOUT = {
+  'v2-1': { x: 2.5, y: 1.55 },
+  'v2-2': { x: 5.45, y: 1.55 },
+  'v2-3': { x: 8.4, y: 1.55 },
+  'v2-4': { x: 3.9, y: 4.35 },
+  'v2-5': { x: 6.75, y: 4.35 },
+  'v2-6': { x: 9.55, y: 4.35 },
 };
 const CASHIER = { x: 1.55, y: 6.7 };
 const SNACK = { x: 4.8, y: 7.0 };
@@ -28,6 +41,7 @@ const ENTRANCE = { x: 10.2, y: 0.3 };
 const STAFF_HOME = {
   operator: { x: 1.15, y: 7.25 },
   technician: { x: 9.55, y: 6.15 },
+  senior: { x: 7.4, y: 6.5 },
 };
 
 const iso = (x, y, z = 0) => ({
@@ -66,6 +80,9 @@ export class Warnet2D {
     this.ctx = canvas.getContext('2d');
     this.callbacks = callbacks;
     this.time = 0;
+    this.floor = 1;
+    this.quality = getGraphicsQuality();
+    this.graphics = GRAPHICS[this.quality];
     this.spawnTimer = 2.5;
     this.chaosTimer = 22;
     this.routerTimer = 55;
@@ -73,7 +90,7 @@ export class Warnet2D {
     this.surgeTimer = rand(95, 185);
     this.overloadTimer = 0;
     this.pedTimer = rand(1.5, 4);
-    this.vehicles = Array.from({ length: 4 }, (_, index) => ({
+    this.vehicles = Array.from({ length: 6 }, (_, index) => ({
       lane: index % 2,
       x: rand(5.5, 15),
       speed: rand(1.15, 1.75),
@@ -81,6 +98,7 @@ export class Warnet2D {
       color: pick(['#f2a65a', '#7fc8d8', '#e98b8b', '#9ad3a8', '#f0d178']),
     }));
     this.pedestrians = [];
+    this.cityCache = null;
     this.soundTimer = 2.2;
     this.steamTimer = 0;
     this.statusClock = 0;
@@ -103,6 +121,7 @@ export class Warnet2D {
     this.staffActors = {
       operator: this.makeStaffActor('operator'),
       technician: this.makeStaffActor('technician'),
+      senior: this.makeStaffActor('senior'),
     };
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
@@ -132,6 +151,33 @@ export class Warnet2D {
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }
 
+  setFloor(floor) {
+    this.floor = floor === 2 ? 2 : 1;
+    this.hits = [];
+    this.hover = null;
+    this.lastStatus = '';
+  }
+
+  applyGraphics() {
+    this.quality = getGraphicsQuality();
+    this.graphics = GRAPHICS[this.quality];
+    this.pedestrians = this.pedestrians.slice(0, this.graphics.pedestrians);
+    this.resize();
+  }
+
+  roomWidth() {
+    return this.floor === 1 && state.expansions?.side ? 15 : 11;
+  }
+
+  layoutFor(station) {
+    if (!station) return null;
+    return (station.floor || 1) === 2 ? FLOOR2_LAYOUT[station.id] : BOOTH_LAYOUT[station.id];
+  }
+
+  visibleOnFloor(station) {
+    return (station?.floor || 1) === this.floor;
+  }
+
   makeStaffActor(role) {
     const home = STAFF_HOME[role];
     return {
@@ -154,7 +200,8 @@ export class Warnet2D {
       : this.canvas.getBoundingClientRect();
     const cssW = Math.max(1, rect.width);
     const cssH = Math.max(1, rect.height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cap = this.graphics?.dpr === 'native' ? (window.devicePixelRatio || 1) : this.graphics?.dpr || 1.25;
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, cap));
     const pxW = Math.round(cssW * dpr);
     const pxH = Math.round(cssH * dpr);
     if (this.canvas.width !== pxW) this.canvas.width = pxW;
@@ -184,6 +231,22 @@ export class Warnet2D {
     this.updatePower(step);
     this.updateStreet(step);
     this.updateParticles(step);
+    const tournamentResult = tickTournament(step);
+    if (tournamentResult) {
+      this.addFeed(
+        tournamentResult.success
+          ? `🏆 Turnamen sukses! +${formatRupiah(tournamentResult.cash)}`
+          : '🏆 Turnamen berakhir. PC tumbang atau listrik padam…',
+        tournamentResult.success ? 'good' : 'bad',
+      );
+      this.notify(
+        tournamentResult.success
+          ? `🏆 Turnamen sukses! ${tournamentResult.booths} bilik bertahan. +${formatRupiah(tournamentResult.cash)} & reputasi naik!`
+          : `🏆 Turnamen gagal: ${tournamentResult.powerTripped ? 'listrik padam' : `${tournamentResult.faults} PC rusak`}.`,
+        tournamentResult.success ? 'good' : 'bad',
+      );
+      audio.play(tournamentResult.success ? 'cash' : 'error');
+    }
 
     if (this.soundTimer <= 0) {
       const busy = state.stations.some((s) => stationIsActive(s) && s.customer && !s.faults.length);
@@ -203,6 +266,8 @@ export class Warnet2D {
   updateBooths(dt) {
     const comfort = comfortRating();
     const decay = 1 / comfort;
+    const heat = clamp((roomTemperature() - 27) * 0.03, 0, 0.75);
+    const tournamentBoost = state.tournament?.active ? 1.5 : 1;
     state.stations.forEach((station) => {
       if (!stationIsActive(station)) return;
       const customer = station.customer;
@@ -222,7 +287,7 @@ export class Warnet2D {
       station.minutes = Math.min(999, station.minutes + dt);
 
       if (!hasFault && online) {
-        const earned = (hourlyRate(station) / 60) * dt;
+        const earned = (hourlyRate(station) / 60) * dt * tournamentBoost;
         station.income += earned;
         station.totalPaid += earned;
         customer.spent += earned;
@@ -237,13 +302,13 @@ export class Warnet2D {
       }
 
       if (hasFault) {
-        customer.happiness = Math.max(0, customer.happiness - dt * (cozy ? 0.65 : 1.05) * decay);
+        customer.happiness = Math.max(0, customer.happiness - dt * (cozy ? 0.65 : 1.05) * decay * (1 + heat));
       } else if (!online) {
-        customer.happiness = Math.max(0, customer.happiness - dt * 0.45 * decay);
+        customer.happiness = Math.max(0, customer.happiness - dt * 0.45 * decay * (1 + heat));
       } else if (customer.order) {
-        customer.happiness = Math.max(0, customer.happiness - dt * 0.16 * decay);
+        customer.happiness = Math.max(0, customer.happiness - dt * 0.16 * decay * (1 + heat));
       } else {
-        customer.happiness = Math.min(100, customer.happiness + dt * (cozy ? 0.22 : 0.08) * comfort * fair);
+        customer.happiness = Math.min(100, customer.happiness + dt * (cozy ? 0.22 : 0.08) * comfort * fair / (1 + heat));
       }
       if (online && fair < 0.75) {
         customer.happiness = Math.max(0, customer.happiness - dt * 0.35 * (0.75 - fair) / decay);
@@ -358,7 +423,8 @@ export class Warnet2D {
     this.burstSparks(station);
     audio.play('spark');
     const protection = state.upgrades.ups ? 0.72 : 1;
-    this.chaosTimer = rand(22, 38) * protection * (decorVisible('ac') ? 0.92 : 1);
+    const tournamentPressure = state.tournament?.active ? 0.32 : 1;
+    this.chaosTimer = rand(22, 38) * protection * tournamentPressure * (decorVisible('ac') ? 0.92 : 1);
   }
 
   updateRouter(dt) {
@@ -424,17 +490,18 @@ export class Warnet2D {
 
   /* ---------------- street ambience ---------------- */
   updateStreet(dt) {
+    const farX = state.expansions?.side ? 17 : 14.1;
     this.vehicles.forEach((vehicle) => {
       const direction = vehicle.lane === 0 ? 1 : -1;
       vehicle.x += vehicle.speed * dt * direction;
-      if (vehicle.x > 14.1) vehicle.x = 4.8;
-      if (vehicle.x < 4.8) vehicle.x = 14.1;
+      if (vehicle.x > farX) vehicle.x = 4.8;
+      if (vehicle.x < 4.8) vehicle.x = farX;
     });
     this.pedTimer -= dt;
-    if (this.pedTimer <= 0 && this.pedestrians.length < 6) {
+    if (this.pedTimer <= 0 && this.pedestrians.length < this.graphics.pedestrians) {
       const direction = Math.random() < 0.5 ? 1 : -1;
       this.pedestrians.push({
-        x: direction > 0 ? 4.9 : 14.1,
+        x: direction > 0 ? 4.9 : farX,
         y: rand(-1.9, -1.25),
         dir: direction,
         speed: rand(0.55, 0.9),
@@ -447,7 +514,7 @@ export class Warnet2D {
       ped.x += ped.speed * dt * ped.dir;
       ped.phase += dt * 7;
     });
-    this.pedestrians = this.pedestrians.filter((ped) => ped.x > 4.4 && ped.x < 14.4);
+    this.pedestrians = this.pedestrians.filter((ped) => ped.x > 4.4 && ped.x < farX + 0.3);
   }
 
   isEvening() {
@@ -519,7 +586,7 @@ export class Warnet2D {
       if (!state.upgrades.snack) return;
       const station = state.stations.find((s) => stationIsActive(s) && s.customer?.order);
       if (!station) return;
-      const layout = BOOTH_LAYOUT[station.id];
+      const layout = this.layoutFor(station);
       if (!layout) return;
       this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
         'Antar Pesanan...', { kind: 'order', stationId: station.id }, 0.8);
@@ -533,11 +600,21 @@ export class Warnet2D {
       this.startStaffWalk(actor, 6.65, 0.8, 'Restart Wi-Fi...', { kind: 'router' }, 2.2);
       return;
     }
+    if (actor.role === 'senior') {
+      const target = state.stations.find((s) => stationIsActive(s) && s.faults.length);
+      if (!target) return;
+      const fault = target.faults[0];
+      const layout = this.layoutFor(target);
+      if (!fault || !layout) return;
+      this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
+        `Servis ${fault.label}...`, { kind: 'fault', stationId: target.id, faultType: fault.type, senior: true }, 10);
+      return;
+    }
     const station = state.stations.find((s) => stationIsActive(s)
       && s.faults.some((fault) => fault.type === 'dust' || fault.type === 'cable'));
     if (!station) return;
     const fault = station.faults.find((entry) => entry.type === 'dust' || entry.type === 'cable');
-    const layout = BOOTH_LAYOUT[station.id];
+    const layout = this.layoutFor(station);
     if (!fault || !layout) return;
     this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
       fault.type === 'dust' ? 'Bersihin Debu...' : 'Colok Kabel LAN...',
@@ -589,9 +666,14 @@ export class Warnet2D {
       const [fault] = station.faults.splice(index, 1);
       station.condition = Math.min(100, station.condition + 5);
       state.repairsDone += 1;
-      actor.bubble = 'Beres, bos!';
+      const spareCost = task.senior ? Math.round((fault.fee || 500) * 0.35) : 0;
+      if (spareCost > 0) state.cash = Math.max(0, state.cash - spareCost);
+      actor.bubble = task.senior ? 'Beres, bos!' : 'Beres, bos!';
       actor.bubbleTimer = 2.2;
-      this.addFeed(`Teknisi junior membereskan ${fault.label.toLowerCase()} di ${station.name}.`, 'good');
+      this.addFeed(
+        `${task.senior ? 'Teknisi senior' : 'Teknisi junior'} membereskan ${fault.label.toLowerCase()} di ${station.name}${spareCost ? ` (-${formatRupiah(spareCost)} spare part)` : ''}.`,
+        'good',
+      );
       this.notify(`🧑‍🔧 ${fault.icon} ${fault.label} di ${station.name} beres!`, 'good');
       audio.play(task.faultType === 'dust' ? 'air' : 'cable');
       saveGame();
@@ -615,9 +697,14 @@ export class Warnet2D {
       const total = active.reduce((sum, s) => sum + (s.customer ? hourlyRate(s) : 0), 0);
       text = `${occupied}/${active.length} meja terisi · potensi ${formatRupiah(total)}/jam`;
     }
-    if (text !== this.lastStatus) {
-      this.lastStatus = text;
-      this.setStatus(text);
+    const temp = roomTemperature();
+    const suffix = ` · ${temp.toFixed(1)}°C`;
+    const finalText = state.tournament?.active
+      ? `🏆 Turnamen ${Math.ceil(state.tournament.remaining)}s · ${text}${suffix}`
+      : `${text}${suffix}`;
+    if (finalText !== this.lastStatus) {
+      this.lastStatus = finalText;
+      this.setStatus(finalText);
     }
   }
 
@@ -643,7 +730,7 @@ export class Warnet2D {
   }
 
   addFloater(station, text, color = '#2f8d72') {
-    const layout = BOOTH_LAYOUT[station.id];
+    const layout = this.layoutFor(station);
     if (!layout) return;
     const p = iso(layout.x, layout.y, 120);
     this.floaters.push({
@@ -674,10 +761,11 @@ export class Warnet2D {
   }
 
   burstSparks(station) {
-    const layout = BOOTH_LAYOUT[station.id];
+    const layout = this.layoutFor(station);
     if (!layout) return;
     const p = iso(layout.x, layout.y, 52);
-    for (let i = 0; i < 11; i += 1) {
+    const count = Math.max(3, Math.round(11 * (this.graphics?.particles || 1)));
+    for (let i = 0; i < count; i += 1) {
       this.particles.push({
         type: 'spark',
         x: p.x + rand(-8, 8),
@@ -695,7 +783,7 @@ export class Warnet2D {
 
   spawnSteam() {
     const p = iso(SNACK.x + 0.6, SNACK.y, 82);
-    if (Math.random() > 0.75) return;
+    if (Math.random() > 0.75 * (this.graphics?.particles || 1)) return;
     this.particles.push({
       type: 'steam',
       x: p.x + rand(-15, 15),
@@ -831,6 +919,7 @@ export class Warnet2D {
     this.drawStaff(now);
     this.drawAlertsAndOrders(now);
     this.drawAmbient(now);
+    this.drawNightOverlay(now);
     this.drawBlackout(now);
     this.drawExteriorGlow(now);
     this.drawHoverHint(now);
@@ -858,19 +947,52 @@ export class Warnet2D {
       ctx.fill();
     }
     ctx.restore();
-  }
 
-  /* ---------------- rendering: exterior street ---------------- */
+    if (this.floor === 2) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(116, 88, 190, .14)';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.translate(VIEW_W / 2, 58);
+      ctx.fillStyle = 'rgba(255, 249, 236, .92)';
+      ctx.strokeStyle = '#b9a0e0';
+      ctx.lineWidth = 2;
+      rr(ctx, -128, -22, 256, 38, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#6f539c';
+      ctx.font = '800 13px "Baloo 2", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('👑 LANTAI 2 · VIP ESPORTS', 0, 4);
+      ctx.restore();
+    }
+  }
   drawExterior(now) {
     const { ctx } = this;
     const p = (x, y, z = 0) => iso(x, y, z);
     const lampY = -1.05;
 
     ctx.save();
-    this.drawBackdrop(now);
+    this.ensureCityCache();
+    if (this.cityCache) ctx.drawImage(this.cityCache, 0, 0);
+    else this.drawBackdrop(now);
 
     // warm plaza / ground band outside the shophouse
     poly(ctx, [p(3.0, -6.6), p(15.7, -6.6), p(15.7, 0.5), p(3.0, 0.5)], '#e9dcc6', '#c9b08e', 1.5);
+
+    // perimeter road along the acquired shophouse wing
+    if (state.expansions?.side) {
+      poly(ctx, [p(15.12, -6.6), p(18.6, -6.6), p(18.6, 9.0), p(15.12, 9.0)], '#7c8592', '#5f6976', 2);
+      ctx.save();
+      ctx.strokeStyle = '#f5e7b8';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 12]);
+      const a = p(16.85, -6.2); const b = p(16.85, 8.6);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.restore();
+      poly(ctx, [p(15.0, -6.6), p(15.28, -6.6), p(15.28, 9.0), p(15.0, 9.0)], '#e3d3b8', '#c1a986', 1);
+      this.drawStreetLamp(p(16.2, 2.4), now, 3);
+      this.drawStreetLamp(p(16.2, -4.4), now, 4);
+    }
 
     // isometric sidewalk
     poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -0.08), p(4.3, -0.08)], '#f2e7d2', '#d3bd9c', 1.5);
@@ -952,10 +1074,22 @@ export class Warnet2D {
     this.drawUtilityPoles(now);
 
     // ambient pedestrians on the sidewalk
-    this.pedestrians.forEach((ped) => this.drawPedestrian(ped, now));
+    this.pedestrians.slice(0, this.graphics.pedestrians).forEach((ped) => this.drawPedestrian(ped, now));
     // pooled traffic
-    this.vehicles.forEach((vehicle) => this.drawVehicle(vehicle, now));
+    this.vehicles.slice(0, this.graphics.traffic).forEach((vehicle) => this.drawVehicle(vehicle, now));
     ctx.restore();
+  }
+
+  ensureCityCache() {
+    if (this.cityCache) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = VIEW_W;
+    canvas.height = VIEW_H;
+    const previous = this.ctx;
+    this.ctx = canvas.getContext('2d');
+    this.drawBackdrop(performance.now());
+    this.ctx = previous;
+    this.cityCache = canvas;
   }
 
   drawBackdrop(now) {
@@ -984,6 +1118,72 @@ export class Warnet2D {
       ctx.fill();
       if (index % 2 === 0) this.drawBackgroundTree(block.x + block.w + 18, block.y + block.h - 6, 0.8);
     });
+    // minimarket, warkop, back alley, AC units, bins, poles, perimeter road
+    ctx.fillStyle = 'rgba(124, 133, 146, .2)';
+    ctx.fillRect(0, 38, VIEW_W, 12);
+    ctx.strokeStyle = 'rgba(255, 249, 225, .55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([16, 13]);
+    ctx.beginPath(); ctx.moveTo(0, 44); ctx.lineTo(VIEW_W, 44); ctx.stroke();
+    ctx.setLineDash([]);
+
+    const minimarket = { x: 520, y: 84, w: 168, h: 112 };
+    ctx.fillStyle = '#d7eef0';
+    rr(ctx, minimarket.x, minimarket.y, minimarket.w, minimarket.h, 7); ctx.fill();
+    ctx.fillStyle = '#79c9c2';
+    rr(ctx, minimarket.x - 6, minimarket.y - 24, minimarket.w + 12, 25, 6); ctx.fill();
+    ctx.fillStyle = '#2e7f75';
+    ctx.font = '800 13px "Baloo 2", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MINIMARKET', minimarket.x + minimarket.w / 2, minimarket.y - 6);
+    ctx.fillStyle = 'rgba(255, 252, 236, .9)';
+    rr(ctx, minimarket.x + 14, minimarket.y + 32, 58, 46, 3); ctx.fill();
+    rr(ctx, minimarket.x + 86, minimarket.y + 32, 58, 46, 3); ctx.fill();
+
+    const warkop = { x: 918, y: 92, w: 142, h: 104 };
+    ctx.fillStyle = '#f4dfbd';
+    rr(ctx, warkop.x, warkop.y, warkop.w, warkop.h, 7); ctx.fill();
+    ctx.fillStyle = '#b97943';
+    rr(ctx, warkop.x - 8, warkop.y - 18, warkop.w + 16, 20, 5); ctx.fill();
+    ctx.fillStyle = '#fff4d6';
+    ctx.font = '800 11px "Baloo 2", sans-serif';
+    ctx.fillText('WARKOP', warkop.x + warkop.w / 2, warkop.y - 3);
+    ctx.fillStyle = 'rgba(99, 66, 42, .5)';
+    rr(ctx, warkop.x + 16, warkop.y + 34, 46, 38, 3); ctx.fill();
+    ctx.fillStyle = 'rgba(255, 237, 190, .9)';
+    rr(ctx, warkop.x + 30, warkop.y + 46, 18, 26, 2); ctx.fill();
+
+    // narrow back alley between the shophouses
+    ctx.fillStyle = 'rgba(64, 75, 85, .28)';
+    rr(ctx, 1080, 76, 54, 138, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 248, 226, .35)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 5; i += 1) {
+      const y = 92 + i * 24;
+      ctx.beginPath(); ctx.moveTo(1082, y); ctx.lineTo(1130, y + 4); ctx.stroke();
+    }
+
+    // wall AC units + bins + poles
+    ctx.fillStyle = '#c4d5d2';
+    [74, 370, 1312].forEach((x) => {
+      rr(ctx, x, 210, 34, 20, 3); ctx.fill();
+      ctx.fillStyle = 'rgba(70, 90, 88, .35)';
+      rr(ctx, x + 5, 215, 24, 3, 1); ctx.fill();
+      ctx.fillStyle = '#c4d5d2';
+    });
+    [232, 562, 1240].forEach((x, index) => {
+      ctx.fillStyle = index % 2 ? '#6f9a86' : '#7e8d99';
+      rr(ctx, x, 246, 24, 30, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, .25)';
+      rr(ctx, x + 4, 251, 16, 4, 2); ctx.fill();
+    });
+    [118, 402, 702, 1188, 1396].forEach((x) => {
+      ctx.strokeStyle = '#9a7a58'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x, 286); ctx.lineTo(x, 196); ctx.stroke();
+      ctx.strokeStyle = 'rgba(70, 80, 92, .45)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x - 12, 200); ctx.quadraticCurveTo(x, 190, x + 12, 202); ctx.stroke();
+    });
+
     // distant trees on the left
     this.drawBackgroundTree(92, 330, 1.15);
     this.drawBackgroundTree(178, 402, 0.9);
@@ -1201,10 +1401,11 @@ export class Warnet2D {
     if (!state.powerTripped) return;
     const { ctx } = this;
     const p = (x, y, z = 0) => iso(x, y, z);
+    const roomW = this.roomWidth();
     ctx.save();
     // interior floor + both visible walls dim to emergency blue
-    poly(ctx, [p(0, 0), p(11, 0), p(11, 8), p(0, 8)], 'rgba(20, 34, 66, .62)');
-    poly(ctx, [p(0, 0), p(11, 0), p(11, 0, 152), p(0, 0, 152)], 'rgba(17, 29, 58, .58)');
+    poly(ctx, [p(0, 0), p(roomW, 0), p(roomW, 8), p(0, 8)], 'rgba(20, 34, 66, .62)');
+    poly(ctx, [p(0, 0), p(roomW, 0), p(roomW, 0, 152), p(0, 0, 152)], 'rgba(17, 29, 58, .58)');
     poly(ctx, [p(0, 0), p(0, 8), p(0, 8, 152), p(0, 0, 152)], 'rgba(14, 25, 52, .52)');
     // weak emergency pool near the entrance
     const door = p(9.6, 2.3, 8);
@@ -1232,7 +1433,33 @@ export class Warnet2D {
     ctx.restore();
   }
 
+  drawNightOverlay(now) {
+    if (!this.isEvening()) return;
+    const { ctx } = this;
+    const dusk = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    dusk.addColorStop(0, 'rgba(31, 48, 92, .38)');
+    dusk.addColorStop(0.55, 'rgba(56, 65, 108, .22)');
+    dusk.addColorStop(1, 'rgba(120, 86, 92, .14)');
+    ctx.fillStyle = dusk;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (this.graphics.lightPools) {
+      [5.55, 9.95, 13.55].forEach((x) => {
+        const lamp = iso(x, -1.05, 0);
+        const pool = ctx.createRadialGradient(lamp.x, lamp.y - 6, 3, lamp.x, lamp.y - 6, 78);
+        pool.addColorStop(0, 'rgba(255, 226, 150, .2)');
+        pool.addColorStop(1, 'rgba(255, 220, 140, 0)');
+        ctx.fillStyle = pool;
+        ctx.beginPath(); ctx.ellipse(lamp.x, lamp.y - 6, 78, 32, 0, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    ctx.restore();
+    void now;
+  }
+
   drawExteriorGlow(now) {
+    if (!this.graphics?.lightPools) return;
     const { ctx } = this;
     const boost = this.isEvening() || state.powerTripped;
     const alpha = boost ? 0.55 : 0.18;
@@ -1278,12 +1505,13 @@ export class Warnet2D {
     const { ctx } = this;
     const p = (x, y, z) => iso(x, y, z);
     const wallH = 152;
+    const roomW = this.roomWidth();
 
     const rightWall = ctx.createLinearGradient(600, 18, 1062, 399);
     rightWall.addColorStop(0, '#fff1d3');
     rightWall.addColorStop(0.65, '#ffe6c2');
     rightWall.addColorStop(1, '#f6d1a6');
-    poly(ctx, [p(0, 0, 0), p(11, 0, 0), p(11, 0, wallH), p(0, 0, wallH)], rightWall, '#d8ae7c', 1.5);
+    poly(ctx, [p(0, 0, 0), p(roomW, 0, 0), p(roomW, 0, wallH), p(0, 0, wallH)], rightWall, '#d8ae7c', 1.5);
 
     const leftWall = ctx.createLinearGradient(264, 186, 600, 336);
     leftWall.addColorStop(0, '#f7d8ac');
@@ -1294,7 +1522,7 @@ export class Warnet2D {
     ctx.save();
     ctx.strokeStyle = 'rgba(170, 117, 70, .12)';
     ctx.lineWidth = 1;
-    for (let x = 1; x < 11; x += 1) {
+    for (let x = 1; x < roomW; x += 1) {
       const a = p(x, 0, 0);
       const b = p(x, 0, wallH);
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -1307,9 +1535,9 @@ export class Warnet2D {
     ctx.restore();
 
     // wainscot band
-    poly(ctx, [p(0, 0, 0), p(11, 0, 0), p(11, 0, 34), p(0, 0, 34)], 'rgba(197, 135, 83, .5)');
+    poly(ctx, [p(0, 0, 0), p(roomW, 0, 0), p(roomW, 0, 34), p(0, 0, 34)], 'rgba(197, 135, 83, .5)');
     poly(ctx, [p(0, 0, 0), p(0, 8, 0), p(0, 8, 34), p(0, 0, 34)], 'rgba(178, 116, 70, .42)');
-    const trimA = p(0, 0, 35); const trimB = p(11, 0, 35);
+    const trimA = p(0, 0, 35); const trimB = p(roomW, 0, 35);
     ctx.strokeStyle = '#c88f5b'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(trimA.x, trimA.y); ctx.lineTo(trimB.x, trimB.y); ctx.stroke();
     const trimC = p(0, 8, 35);
@@ -1532,7 +1760,7 @@ export class Warnet2D {
     ctx.translate(p.x, p.y);
     ctx.rotate(0.02);
     ctx.shadowColor = 'rgba(120, 82, 50, .25)';
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = this.graphics?.shadows ? 10 : 0;
     ctx.shadowOffsetY = 4;
     ctx.fillStyle = online ? '#fffaf0' : '#ffe4dc';
     ctx.strokeStyle = online ? '#d2b08a' : '#dc8574';
@@ -1582,7 +1810,8 @@ export class Warnet2D {
   /* ---------------- rendering: floor ---------------- */
   drawFloor(now) {
     const { ctx } = this;
-    const corners = [iso(0, 0), iso(11, 0), iso(11, 8), iso(0, 8)];
+    const roomW = this.roomWidth();
+    const corners = [iso(0, 0), iso(roomW, 0), iso(roomW, 8), iso(0, 8)];
     const floorGrad = ctx.createLinearGradient(300, 170, 760, 570);
     floorGrad.addColorStop(0, '#f9d7a2');
     floorGrad.addColorStop(1, '#efbc7d');
@@ -1591,7 +1820,7 @@ export class Warnet2D {
     poly(ctx, corners, null);
     ctx.clip();
 
-    for (let x = 0; x < 11; x += 1) {
+    for (let x = 0; x < roomW; x += 1) {
       for (let y = 0; y < 8; y += 1) {
         const shade = (x + y) % 2 === 0 ? 'rgba(255, 242, 208, .16)' : 'rgba(160, 93, 45, .055)';
         poly(ctx, [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)], shade);
@@ -1599,12 +1828,12 @@ export class Warnet2D {
     }
     ctx.strokeStyle = 'rgba(155, 97, 51, .12)';
     ctx.lineWidth = 1;
-    for (let x = 0; x <= 11; x += 1) {
+    for (let x = 0; x <= roomW; x += 1) {
       const a = iso(x, 0); const b = iso(x, 8);
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     for (let y = 0; y <= 8; y += 1) {
-      const a = iso(0, y); const b = iso(11, y);
+      const a = iso(0, y); const b = iso(roomW, y);
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     // warm sun patches from window
@@ -1620,8 +1849,8 @@ export class Warnet2D {
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(iso(0, 0).x, iso(0, 0).y);
-    ctx.lineTo(iso(11, 0).x, iso(11, 0).y);
-    ctx.lineTo(iso(11, 8).x, iso(11, 8).y);
+    ctx.lineTo(iso(roomW, 0).x, iso(roomW, 0).y);
+    ctx.lineTo(iso(roomW, 8).x, iso(roomW, 8).y);
     ctx.stroke();
 
     // cozy rugs only after buying the carpet furniture
@@ -1668,6 +1897,7 @@ export class Warnet2D {
   }
 
   shadowAt(screen, rx = 48, ry = 13, alpha = 0.15) {
+    if (!this.graphics?.shadows) return;
     const { ctx } = this;
     ctx.fillStyle = `rgba(93, 56, 30, ${alpha})`;
     ctx.beginPath();
@@ -1687,13 +1917,15 @@ export class Warnet2D {
       : [{ x: 5.4, y: 4.1, phase: 0, basic: true }];
     lamps.forEach((lamp) => {
       const floor = iso(lamp.x, lamp.y, 0);
-      const light = ctx.createRadialGradient(floor.x, floor.y, 4, floor.x, floor.y, 95);
-      light.addColorStop(0, lamp.basic ? 'rgba(255, 239, 174, .2)' : 'rgba(255, 239, 174, .3)');
-      light.addColorStop(1, 'rgba(255, 239, 174, 0)');
-      ctx.fillStyle = light;
-      ctx.beginPath();
-      ctx.ellipse(floor.x, floor.y, 100, 44, 0, 0, Math.PI * 2);
-      ctx.fill();
+      if (this.graphics?.lightPools) {
+        const light = ctx.createRadialGradient(floor.x, floor.y, 4, floor.x, floor.y, 95);
+        light.addColorStop(0, lamp.basic ? 'rgba(255, 239, 174, .2)' : 'rgba(255, 239, 174, .3)');
+        light.addColorStop(1, 'rgba(255, 239, 174, 0)');
+        ctx.fillStyle = light;
+        ctx.beginPath();
+        ctx.ellipse(floor.x, floor.y, 100, 44, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       const hang = iso(lamp.x, lamp.y, 202);
       const sway = Math.sin(now * 0.0008 + lamp.phase) * 2;
@@ -1728,7 +1960,8 @@ export class Warnet2D {
     // tiny dust in sunbeam
     ctx.save();
     ctx.globalAlpha = 0.4;
-    this.motes.forEach((m) => {
+    const moteCount = Math.round(this.motes.length * (this.graphics?.particles ?? 1));
+    this.motes.slice(0, moteCount).forEach((m) => {
       const y = m.y + Math.sin(now * 0.0003 * m.speed + m.phase) * 14;
       const x = m.x + Math.cos(now * 0.0002 + m.phase) * 9;
       ctx.fillStyle = '#fff9da';
@@ -1793,28 +2026,67 @@ export class Warnet2D {
   drawEntities(now) {
     const entities = [];
     state.stations.forEach((station) => {
-      if (!station.owned) return;
-      const layout = BOOTH_LAYOUT[station.id];
+      if (!station.owned || !this.visibleOnFloor(station)) return;
+      const layout = this.layoutFor(station);
       if (!layout) return;
       entities.push({
         depth: layout.x + layout.y,
         draw: () => this.drawStation(station, layout, now),
       });
     });
-    entities.push({ depth: CASHIER.x + CASHIER.y, draw: () => this.drawCashier(now) });
-    if (state.upgrades.snack) {
-      entities.push({ depth: SNACK.x + SNACK.y, draw: () => this.drawSnackCounter(now) });
-    }
-    entities.push({ depth: ENTRANCE.x + ENTRANCE.y, draw: () => this.drawEntrance(now) });
-    const cozy = decorVisible('rug') || decorVisible('neon') || decorVisible('ac');
-    if (cozy) {
+    if (this.floor === 1) {
+      entities.push({ depth: CASHIER.x + CASHIER.y, draw: () => this.drawCashier(now) });
+      if (state.upgrades.snack) {
+        entities.push({ depth: SNACK.x + SNACK.y, draw: () => this.drawSnackCounter(now) });
+      }
+      entities.push({ depth: ENTRANCE.x + ENTRANCE.y, draw: () => this.drawEntrance(now) });
+      const cozy = decorVisible('rug') || decorVisible('neon') || decorVisible('ac');
+      if (cozy) {
+        entities.push({ depth: 0.9 + 2.1, draw: () => this.drawPlant(iso(0.9, 2.1), 1.05) });
+        entities.push({ depth: 10.5 + 4.8, draw: () => this.drawPlant(iso(10.5, 4.8), 0.82) });
+        entities.push({ depth: 0.8 + 7.6, draw: () => this.drawLounge(now) });
+      }
+      if (state.expansions?.side) {
+        entities.push({ depth: 13.4 + 7.2, draw: () => this.drawWaitingSofa(now) });
+      }
+      entities.push({ depth: 9.1 + 6.9, draw: () => this.drawWorkbenchCorner(now) });
+    } else {
       entities.push({ depth: 0.9 + 2.1, draw: () => this.drawPlant(iso(0.9, 2.1), 1.05) });
-      entities.push({ depth: 10.5 + 4.8, draw: () => this.drawPlant(iso(10.5, 4.8), 0.82) });
-      entities.push({ depth: 0.8 + 7.6, draw: () => this.drawLounge(now) });
+      entities.push({ depth: 10.4 + 6.6, draw: () => this.drawPlant(iso(10.4, 6.6), 0.86) });
     }
-    entities.push({ depth: 9.1 + 6.9, draw: () => this.drawWorkbenchCorner(now) });
     entities.sort((a, b) => a.depth - b.depth);
     entities.forEach((entity) => entity.draw());
+  }
+
+  drawWaitingSofa(now) {
+    const { ctx } = this;
+    const base = iso(13.4, 7.15, 0);
+    this.shadowAt({ x: base.x, y: base.y + 3 }, 58, 15, 0.16);
+    this.isoBox(12.35, 6.72, 2.1, 0.85, 34, 0, {
+      top: '#f0a9a4', near: '#c57976', right: '#dc918c',
+    }, 'rgba(100, 59, 31, .26)');
+    this.isoBox(12.35, 7.4, 2.1, 0.18, 58, 0, {
+      top: '#f7bdb6', near: '#cb7f7c', right: '#e49a94',
+    }, 'rgba(100, 59, 31, .22)');
+    this.isoBox(12.25, 6.68, 0.2, 0.95, 48, 0, {
+      top: '#f2b4ad', near: '#c67a76', right: '#db8f89',
+    }, 'rgba(100, 59, 31, .2)');
+    this.isoBox(14.38, 6.68, 0.2, 0.95, 48, 0, {
+      top: '#f2b4ad', near: '#c67a76', right: '#db8f89',
+    }, 'rgba(100, 59, 31, .2)');
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 249, 236, .9)';
+    ctx.strokeStyle = '#ddb08a';
+    ctx.lineWidth = 1.5;
+    rr(ctx, base.x - 44, base.y - 82, 88, 20, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#8a6048';
+    ctx.font = '800 8px "Nunito", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SOFA TUNGGU', base.x, base.y - 69);
+    ctx.restore();
+    void now;
   }
 
   drawCashier(now) {
@@ -2303,7 +2575,7 @@ export class Warnet2D {
     const screenFault = station.faults[0];
     ctx.save();
     ctx.shadowColor = custom ? 'rgba(255, 153, 190, .5)' : 'rgba(81, 181, 173, .3)';
-    ctx.shadowBlur = 13;
+    ctx.shadowBlur = this.graphics?.shadows ? 13 : 0;
     ctx.fillStyle = '#f7ead4';
     ctx.strokeStyle = vip ? '#b58a5b' : '#9b6f49';
     ctx.lineWidth = 2;
@@ -2667,10 +2939,10 @@ export class Warnet2D {
   drawWalkers(now) {
     const { ctx } = this;
     state.stations.forEach((station) => {
-      if (!stationIsActive(station)) return;
+      if (!stationIsActive(station) || !this.visibleOnFloor(station)) return;
       const customer = station.customer;
       if (!customer || customer.walk >= 1) return;
-      const layout = BOOTH_LAYOUT[station.id];
+      const layout = this.layoutFor(station);
       if (!layout) return;
       const door = iso(ENTRANCE.x - 0.05, ENTRANCE.y + 0.4, 0);
       const outside = iso(11.75, -1.2, 0);
@@ -2733,10 +3005,11 @@ export class Warnet2D {
     const step = moving ? Math.sin(now * 0.016) : Math.sin(now * 0.003);
     const bob = moving ? Math.abs(step) * 1.6 : Math.sin(now * 0.002) * 0.7;
     const operator = actor.role === 'operator';
-    const shirt = operator ? '#8ee4d2' : '#9cc4ec';
-    const apron = operator ? '#3f9d8d' : '#4d7fba';
+    const senior = actor.role === 'senior';
+    const shirt = operator ? '#8ee4d2' : senior ? '#f0d39b' : '#9cc4ec';
+    const apron = operator ? '#3f9d8d' : senior ? '#b98a4c' : '#4d7fba';
     const skin = '#efb68f';
-    const hair = operator ? '#3f2a1d' : '#2e2b28';
+    const hair = operator ? '#3f2a1d' : senior ? '#5b5148' : '#2e2b28';
 
     this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.13);
     ctx.save();
@@ -2776,6 +3049,26 @@ export class Warnet2D {
     }
     ctx.restore();
 
+    if (working && actor.task?.senior) {
+      const total = Math.max(0.1, actor.task.work || 10);
+      const ratio = clamp(1 - actor.workTimer / total, 0, 1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 251, 238, .95)';
+      ctx.strokeStyle = '#d6b083';
+      ctx.lineWidth = 1.2;
+      rr(ctx, base.x - 30, base.y - 72, 60, 9, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e6b45c';
+      rr(ctx, base.x - 28, base.y - 70, 56 * ratio, 5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = '#8b6443';
+      ctx.font = '800 7px "Nunito", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SERVIS 10s', base.x, base.y - 77);
+      ctx.restore();
+    }
+
     if (actor.bubble && actor.bubbleTimer > 0) {
       ctx.save();
       ctx.font = '800 9px "Nunito", sans-serif';
@@ -2784,7 +3077,7 @@ export class Warnet2D {
       const bx = clamp(base.x - w / 2, 8, VIEW_W - w - 8);
       const by = base.y - 78 - bob;
       ctx.shadowColor = 'rgba(140, 90, 52, .22)';
-      ctx.shadowBlur = 9;
+      ctx.shadowBlur = this.graphics?.shadows ? 9 : 0;
       ctx.fillStyle = '#fffdf3';
       ctx.strokeStyle = operator ? '#8fd9c8' : '#9cc4ec';
       ctx.lineWidth = 1.8;
@@ -2808,8 +3101,8 @@ export class Warnet2D {
   drawAlertsAndOrders(now) {
     const { ctx } = this;
     state.stations.forEach((station) => {
-      if (!stationIsActive(station)) return;
-      const layout = BOOTH_LAYOUT[station.id];
+      if (!stationIsActive(station) || !this.visibleOnFloor(station)) return;
+      const layout = this.layoutFor(station);
       if (!layout) return;
       const base = iso(layout.x, layout.y, 0);
       const bob = Math.sin(now * 0.004 + layout.x * 1.7) * 2.5;
@@ -2819,7 +3112,7 @@ export class Warnet2D {
         const by = base.y - 148 + bob;
         ctx.save();
         ctx.shadowColor = 'rgba(221, 100, 74, .28)';
-        ctx.shadowBlur = 13;
+        ctx.shadowBlur = this.graphics?.shadows ? 13 : 0;
         ctx.fillStyle = '#fff8e8';
         ctx.strokeStyle = '#e38c75';
         ctx.lineWidth = 2.4;
@@ -2849,6 +3142,35 @@ export class Warnet2D {
         });
       }
       const customer = station.customer;
+      if (customer && customer.walk >= 1 && customer.duration) {
+        const remain = Math.max(0, customer.duration - customer.elapsed);
+        const ratio = clamp(remain / customer.duration, 0, 1);
+        const mins = Math.floor(remain / 60);
+        const secs = Math.floor(remain % 60);
+        const label = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        const color = ratio > 0.5 ? '#63cba9' : ratio > 0.22 ? '#e8b84f' : '#e67966';
+        const bx = clamp(base.x - 45, 8, VIEW_W - 98);
+        const by = base.y - 112 + bob * 0.4;
+        ctx.save();
+        ctx.globalAlpha = 0.96;
+        ctx.fillStyle = 'rgba(255, 251, 240, .94)';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        rr(ctx, bx, by, 90, 24, 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = '800 10px "Baloo 2", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`⏱ ${label}`, bx + 6, by + 15);
+        ctx.fillStyle = '#eeddc0';
+        rr(ctx, bx + 6, by + 18, 78, 3, 1.5);
+        ctx.fill();
+        ctx.fillStyle = color;
+        rr(ctx, bx + 6, by + 18, 78 * ratio, 3, 1.5);
+        ctx.fill();
+        ctx.restore();
+      }
       if (customer?.order) {
         const order = customer.order;
         const bw = 92;
@@ -2857,7 +3179,7 @@ export class Warnet2D {
         const by = clamp(base.y - 165 + bob * 0.6, 8, VIEW_H - 90);
         ctx.save();
         ctx.shadowColor = 'rgba(164, 104, 54, .22)';
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = this.graphics?.shadows ? 12 : 0;
         ctx.fillStyle = '#fffdf3';
         ctx.strokeStyle = '#e7b578';
         ctx.lineWidth = 2.2;
@@ -2895,7 +3217,7 @@ export class Warnet2D {
       }
     });
 
-    if (state.router.owned && !state.router.online) {
+    if (this.floor === 1 && state.router.owned && !state.router.online) {
       const p = this.screenRouter;
       const label = this.routerReboot > 0 ? 'REBOOT…' : 'KLIK REBOOT';
       ctx.save();

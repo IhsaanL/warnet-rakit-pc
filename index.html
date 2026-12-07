@@ -93,6 +93,7 @@
       <button id="btn-furniture" class="btn btn-chip" type="button" aria-label="Furnitur dan Ruko"><span class="chip-ico" aria-hidden="true">🪑</span><span class="chip-label">Furnitur</span></button>
       <button id="btn-manage" class="btn btn-chip" type="button" aria-label="Atur Warnet"><span class="chip-ico" aria-hidden="true">⚙️</span><span class="chip-label">Atur</span></button>
       <button id="btn-staff" class="btn btn-chip" type="button" aria-label="Karyawan"><span class="chip-ico" aria-hidden="true">🧑‍💼</span><span class="chip-label">Karyawan</span></button>
+      <button id="btn-graphics" class="btn btn-chip" type="button" aria-label="Kualitas grafik" title="Kualitas grafik"><span class="chip-ico" aria-hidden="true">🎛️</span><span class="chip-label" id="graphics-label">Grafik: Med</span></button>
       <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
       <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
     </nav>
@@ -106,10 +107,19 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="floor-status-text">Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.</span>
         </div>
+        <div id="floor-switch" class="floor-switch" role="group" aria-label="Pilih lantai" hidden>
+          <button id="btn-floor-1" class="btn btn-chip is-active" type="button">Lantai 1</button>
+          <button id="btn-floor-2" class="btn btn-chip" type="button">Lantai 2</button>
+        </div>
+        <div id="tournament-banner" class="tournament-banner" hidden aria-live="polite">
+          <span id="tournament-text">🏆 Turnamen</span>
+          <div class="tournament-track"><div id="tournament-fill" class="tournament-fill"></div></div>
+        </div>
         <div id="event-feed" class="event-feed" aria-live="polite"></div>
         <div class="floor-actions">
           <button id="btn-call-customer" class="btn btn-wood" type="button">📣 Tarik Pelanggan</button>
           <button id="btn-clean-all" class="btn btn-mint" type="button">🧹 Bersihkan Ringan</button>
+          <button id="btn-tournament" class="btn btn-orange" type="button">🏆 Turnamen</button>
         </div>
       </div>
 
@@ -303,7 +313,10 @@
         <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 15.000.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
         <article><h3>🪑 Furnitur &amp; Ruko</h3><p>Bilik Reguler dan VIP masing-masing butuh meja &amp; kursi dulu sebelum PC dipasang. Router Wi-Fi wajib agar pelanggan online datang. Rak mie &amp; kulkas membuka pesanan, dekorasi menaikkan kenyamanan.</p></article>
         <article><h3>⚙️ Atur Warnet</h3><p>Ganti nama warnet, pasang harga PC dan menu sesukamu, tukar tier bilik, pindahkan Rig Custom, serta sembunyikan dekorasi. Harga terlalu mahal menurunkan jumlah pelanggan dan kebahagiaan.</p></article>
-        <article><h3>🧑‍💼 Karyawan</h3><p>Kasir &amp; Pelayan otomatis mengantar pesanan dan menambah kesabaran pelanggan. Teknisi Junior hanya menangani Wi-Fi putus, kabel LAN longgar, dan debu. Kerusakan besar serta pesanan rakit tetap manual.</p></article>
+        <article><h3>🧑‍💼 Karyawan</h3><p>Kasir &amp; Pelayan otomatis mengantar pesanan dan menambah kesabaran pelanggan. Teknisi Junior hanya menangani Wi-Fi putus, kabel LAN longgar, dan debu. Teknisi Senior menyervis semua kerusakan hardware dalam 10 detik dengan biaya spare part; pesanan rakit tetap manual.</p></article>
+        <article><h3>🏬 Ekspansi Ruko</h3><p>Buka Furnitur &amp; Ruko untuk membeli Akuisisi Ruko Sebelah (4 bilik + sofa tunggu) lalu Bangun Lantai 2 (6 bilik VIP esports). Pakai tombol Lantai 1 / Lantai 2 di atas canvas untuk berpindah lantai; semua bilik tetap menghasilkan uang bersamaan.</p></article>
+        <article><h3>🏆 Turnamen</h3><p>Setelah ruko diekspansi, tombol Turnamen aktif. Selama 60 detik semua bilik dibebani tinggi: pantau daya listrik dan servis PC yang rusak. Jika listrik tidak padam dan semua PC bertahan, hadiah kas besar dan reputasi menanti.</p></article>
+        <article><h3>🎛️ Grafik &amp; Suhu</h3><p>Tombol Grafik mengganti Low / Med / High: kualitas bayangan, lalu lintas, dan partikel 3D ikut menyesuaikan. PC aktif memanaskan ruangan; pasang AC dan fan agar pelanggan tetap betah. Suhu tampil di status lantai.</p></article>
         <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
         <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { audio } from './audio.js';
+import { GRAPHICS, getGraphicsQuality } from './state.js';
 
 const PALETTE = {
   shell: 0xcfe6dc,
@@ -56,6 +57,8 @@ const PART_LABELS = {
 };
 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+/* Under-damped spring: overshoots slightly then settles. Frame-rate independent. */
+const springOut = (t, stiffness = 9, damping = 5) => 1 - Math.exp(-damping * t) * Math.cos(stiffness * t);
 const clampNum = (v, a, b) => Math.max(a, Math.min(b, v));
 const formatRp = (value) => `Rp ${Math.round(value).toLocaleString('id-ID')}`;
 
@@ -64,6 +67,8 @@ export class Workbench3D {
     if (!container) throw new Error('Workbench container missing.');
     this.container = container;
     this.callbacks = callbacks;
+    this.quality = getGraphicsQuality();
+    this.graphics = GRAPHICS[this.quality];
     this.mode = 'idle';
     this.job = null;
     this.steps = [];
@@ -125,6 +130,7 @@ export class Workbench3D {
     this.buildEnvironment();
     this.buildCase();
     this.buildParts();
+    this.makeToolProps();
     this.buildMonitor();
     this.refreshInteractables();
     this.setupControls();
@@ -135,16 +141,18 @@ export class Workbench3D {
 
   /* ---------------- three.js boot ---------------- */
   initRenderer() {
+    const graphics = this.graphics || GRAPHICS.medium;
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: Boolean(graphics.aa),
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    const ratio = graphics.dpr === 'native' ? (window.devicePixelRatio || 1) : graphics.dpr;
+    this.renderer.setPixelRatio(Math.max(1, Math.min(window.devicePixelRatio || 1, ratio)));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = Boolean(graphics.webglShadows);
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.setAttribute('aria-label', 'Meja kerja 3D. Drag untuk memutar kamera, scroll untuk zoom.');
     this.container.appendChild(this.renderer.domElement);
@@ -164,7 +172,7 @@ export class Workbench3D {
 
     const sun = new THREE.DirectionalLight(0xffe2ba, 2.5);
     sun.position.set(3.2, 5.4, 4.2);
-    sun.castShadow = true;
+    sun.castShadow = Boolean(this.graphics?.webglShadows);
     sun.shadow.mapSize.set(1536, 1536);
     sun.shadow.camera.left = -3.2;
     sun.shadow.camera.right = 3.2;
@@ -253,7 +261,7 @@ export class Workbench3D {
     const tween = this.cameraTween;
     tween.elapsed += dt;
     const t = clampNum(tween.elapsed / tween.duration, 0, 1);
-    const eased = easeOut(t);
+    const eased = springOut(t, 8, 6);
     this.camera.position.lerpVectors(tween.fromPosition, tween.toPosition, eased);
     this.controls.target.lerpVectors(tween.fromTarget, tween.toTarget, eased);
     if (t >= 1) {
@@ -569,7 +577,7 @@ export class Workbench3D {
     handle.rotation.z = Math.PI / 2;
     const shaft = this.cylinder(toolGroup, 0.006, 0.006, 0.16, 1.18, 0.955, 1.17, this.mat(PALETTE.metal, { metalness: 0.7, roughness: 0.25 }), 8);
     shaft.rotation.z = Math.PI / 2;
-    // thermal paste tube
+    // thermal paste syringe
     const tube = this.cylinder(toolGroup, 0.025, 0.025, 0.13, 0.65, 0.97, 1.17, this.mat(0x9fd9d0, { roughness: 0.4 }), 14);
     tube.rotation.z = Math.PI / 2;
     const cap = this.cylinder(toolGroup, 0.014, 0.014, 0.035, 0.72, 0.97, 1.17, this.mat(0x5f7f78, { roughness: 0.4 }), 10);
@@ -577,9 +585,17 @@ export class Workbench3D {
     // compressed air can
     const can = this.cylinder(toolGroup, 0.048, 0.05, 0.23, 1.46, 1.035, 0.18, this.mat(0xe2f3ee, { roughness: 0.4, metalness: 0.18 }), 18);
     can.castShadow = true;
-    this.cylinder(toolGroup, 0.012, 0.018, 0.055, 1.46, 1.18, 0.18, this.mat(0xe4846e, { roughness: 0.4 }), 10);
+    const nozzle = this.cylinder(toolGroup, 0.012, 0.018, 0.055, 1.46, 1.18, 0.18, this.mat(0xe4846e, { roughness: 0.4 }), 10);
     const straw = this.cylinder(toolGroup, 0.004, 0.004, 0.12, 1.5, 1.2, 0.18, this.mat(0xf7f0e0, { roughness: 0.4 }), 6);
     straw.rotation.z = -0.7;
+    this.toolProps = {
+      screw: { items: [handle, shaft], home: [] },
+      paste: { items: [tube, cap], home: [] },
+      air: { items: [can, nozzle, straw], home: [] },
+    };
+    Object.values(this.toolProps).forEach((prop) => {
+      prop.home = prop.items.map((item) => item.position.clone());
+    });
     // notebook + pencil
     this.rounded(toolGroup, 0.3, 0.017, 0.22, -0.28, 0.932, 1.11, this.mat(0xfff3d7, { roughness: 0.8 }), 0.012, 2);
     const pencil = this.cylinder(toolGroup, 0.006, 0.006, 0.19, -0.26, 0.947, 1.08, this.mat(PALETTE.orange, { roughness: 0.5 }), 6);
@@ -754,8 +770,18 @@ export class Workbench3D {
     }
     // IO shield
     this.rounded(mobo, 0.035, 0.16, 0.04, -0.26, 0.07, 0.03, this.mat(PALETTE.metal, { roughness: 0.4, metalness: 0.5 }), 0.006, 2);
-    // M.2 sticker
-    this.rounded(mobo, 0.13, 0.04, 0.012, -0.11, -0.27, 0.02, this.mat(PALETTE.cream, { roughness: 0.6 }), 0.004, 2);
+    // M.2 NVMe with finned heatsink
+    this.rounded(mobo, 0.16, 0.045, 0.008, -0.1, -0.27, 0.018, this.mat(0x2f5d50, { roughness: 0.55 }), 0.003, 1);
+    const m2Heatsink = this.rounded(mobo, 0.15, 0.052, 0.022, -0.1, -0.27, 0.034,
+      this.mat(0xb9d6cf, { roughness: 0.32, metalness: 0.42 }), 0.006, 2);
+    m2Heatsink.castShadow = true;
+    for (let i = 0; i < 6; i += 1) {
+      this.rounded(mobo, 0.012, 0.038, 0.026, -0.16 + i * 0.024, -0.27, 0.035,
+        this.mat(0x8fb8ae, { roughness: 0.4, metalness: 0.35 }), 0.002, 1);
+    }
+    const m2Glow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.004, 0.004), new THREE.MeshBasicMaterial({ color: 0x8ff2dc, toneMapped: false }));
+    m2Glow.position.set(-0.1, -0.298, 0.048);
+    mobo.add(m2Glow);
     // standoffs
     for (let i = 0; i < 4; i += 1) {
       this.cylinder(caseGroup, 0.012, 0.012, 0.018, (i % 2 ? 0.2 : -0.2), 0.36 + (i > 1 ? 0.26 : 0), -0.34, this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.4 }), 8).rotation.x = Math.PI / 2;
@@ -840,16 +866,24 @@ export class Workbench3D {
     pump.rotation.x = Math.PI / 2;
     const pumpFace = this.cylinder(aio, 0.048, 0.048, 0.012, 0, 0.04, 0.044, this.mat(0x8fe2d1, { roughness: 0.25, emissive: 0x3f9d8c, emissiveIntensity: 0.4 }), 24);
     pumpFace.rotation.x = Math.PI / 2;
-    // radiator near top of case
-    this.rounded(aio, 0.5, 0.04, 0.13, 0, 0.29, -0.03, this.mat(0xb9d4cd, { roughness: 0.4, metalness: 0.3 }), 0.012, 2);
+    const pumpRing = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.006, 8, 32), new THREE.MeshBasicMaterial({ color: 0xb7ffe8, toneMapped: false }));
+    pumpRing.position.set(0, 0.04, 0.051);
+    aio.add(pumpRing);
+    this.aioPump = pumpRing;
+    // 360mm finned radiator
+    this.rounded(aio, 0.56, 0.045, 0.14, 0, 0.29, -0.03, this.mat(0xa9c9c2, { roughness: 0.4, metalness: 0.32 }), 0.012, 2);
+    for (let i = 0; i < 14; i += 1) {
+      this.rounded(aio, 0.5, 0.006, 0.016, 0, 0.292 + ((i % 4) * 0.008), -0.08 + i * 0.007,
+        this.mat(0x8fb6ae, { roughness: 0.45, metalness: 0.3 }), 0.002, 1);
+    }
     for (let i = 0; i < 3; i += 1) {
-      const fin = this.makeFan(0.11, PALETTE.cream);
+      const fin = this.makeFan(0.12, PALETTE.cream);
       fin.rotation.x = Math.PI / 2;
-      fin.position.set(-0.16 + i * 0.16, 0.315, -0.03);
+      fin.position.set(-0.18 + i * 0.18, 0.322, -0.03);
       aio.add(fin);
     }
-    // soft tubes
-    const tubeMat = this.mat(0xe7d5bb, { roughness: 0.65 });
+    // braided soft tubes
+    const tubeMat = this.mat(0xd9c3a4, { roughness: 0.55, metalness: 0.08 });
     for (let i = 0; i < 2; i += 1) {
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(-0.045 + i * 0.09, 0.04, 0.045),
@@ -879,6 +913,12 @@ export class Workbench3D {
       pcb.castShadow = true;
       const heat = this.rounded(stick, 0.026, 0.17, 0.044, 0, 0.025, 0.004, this.mat(i % 2 ? PALETTE.pink : PALETTE.mint, { roughness: 0.38, metalness: 0.3 }), 0.004, 2);
       heat.castShadow = true;
+      const diffuser = new THREE.Mesh(
+        new THREE.BoxGeometry(0.016, 0.15, 0.006),
+        new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff9ec4 : 0x7ff0d8, toneMapped: false }),
+      );
+      diffuser.position.set(0, 0.03, 0.03);
+      stick.add(diffuser);
       const gold = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.04), this.mat(PALETTE.gold, { metalness: 0.7, roughness: 0.25 }));
       gold.position.set(0, -0.126, 0.004);
       stick.add(gold);
@@ -897,27 +937,37 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'gpu');
-    this.rounded(group, 0.48, 0.045, 0.23, 0, 0, 0, this.mat(0x4e7771, { roughness: 0.5, metalness: 0.25 }), 0.016, 2);
-    this.rounded(group, 0.46, 0.032, 0.205, 0, 0.032, 0.004, this.mat(PALETTE.cream, { roughness: 0.4 }), 0.014, 2);
-    const fan1 = this.makeFan(0.14, PALETTE.cream);
-    fan1.rotation.x = -Math.PI / 2;
-    fan1.position.set(-0.11, 0.053, 0.01);
-    group.add(fan1);
-    const fan2 = this.makeFan(0.14, PALETTE.cream);
-    fan2.rotation.x = -Math.PI / 2;
-    fan2.position.set(0.11, 0.053, 0.01);
-    group.add(fan2);
+    this.rounded(group, 0.5, 0.05, 0.24, 0, 0, 0, this.mat(0x3f625d, { roughness: 0.45, metalness: 0.3 }), 0.014, 2);
+    this.rounded(group, 0.48, 0.032, 0.215, 0, 0.034, 0.004, this.mat(PALETTE.cream, { roughness: 0.38 }), 0.012, 2);
+    // angular flagship shroud accents
+    [-0.21, 0.21].forEach((x, i) => {
+      const fin = this.rounded(group, 0.05, 0.055, 0.19, x, 0.012, 0.015, this.mat(i ? PALETTE.pink : PALETTE.mint, { roughness: 0.4, metalness: 0.25 }), 0.006, 2);
+      fin.rotation.z = i ? -0.22 : 0.22;
+    });
+    this.rounded(group, 0.54, 0.016, 0.25, 0, -0.031, 0.002, this.mat(0x2f4a46, { roughness: 0.52, metalness: 0.42 }), 0.012, 2);
+    this.gpuFans = [];
+    [-0.155, 0, 0.155].forEach((x) => {
+      const fan = this.makeFan(0.125, PALETTE.cream);
+      fan.rotation.x = -Math.PI / 2;
+      fan.position.set(x, 0.054, 0.012);
+      group.add(fan);
+      this.gpuFans.push(fan);
+    });
     const rgbMat = new THREE.MeshBasicMaterial({ color: 0xffb2d2, toneMapped: false });
-    const rgb = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.008, 0.006), rgbMat);
-    rgb.position.set(0, 0.037, 0.114);
+    const rgb = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.008, 0.006), rgbMat);
+    rgb.position.set(0, 0.038, 0.119);
     group.add(rgb);
     this.gpuRgb = rgb;
+    const rgbEdge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.2), rgbMat.clone());
+    rgbEdge.position.set(0.252, 0.02, 0.0);
+    group.add(rgbEdge);
+    this.gpuRgbEdge = rgbEdge;
     const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.012), this.mat(PALETTE.metal, { metalness: 0.5, roughness: 0.3 }));
-    bracket.position.set(-0.238, -0.055, 0.02);
+    bracket.position.set(-0.248, -0.055, 0.02);
     group.add(bracket);
     for (let i = 0; i < 4; i += 1) {
       const port = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.004), this.mat(0x5f706b));
-      port.position.set(-0.16 + i * 0.037, -0.08, 0.116);
+      port.position.set(-0.16 + i * 0.037, -0.08, 0.121);
       group.add(port);
     }
     // top-mounted PCIe power connector
@@ -946,15 +996,16 @@ export class Workbench3D {
     this.psuFan = fan;
     const portMat = this.mat(0x5f7a74, { roughness: 0.4 });
     this.psuPorts = [];
-    for (let i = 0; i < 3; i += 1) {
-      const port = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.012), portMat);
-      port.position.set(-0.1 + i * 0.065, -0.015, 0.14);
+    for (let i = 0; i < 6; i += 1) {
+      const port = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.045, 0.012), portMat);
+      port.position.set(-0.13 + i * 0.052, -0.015, 0.14);
+      port.castShadow = true;
       group.add(port);
       this.psuPorts.push(port);
-      this.addPickable(port, 'cable');
+      if (i < 3) this.addPickable(port, 'cable');
     }
-    const labelMat = this.makeTextSprite('COZY 550W', '#7d5a3f', '#fff2d9');
-    labelMat.scale.set(0.16, 0.045, 1);
+    const labelMat = this.makeTextSprite('80+ GOLD 750W', '#8a6b2e', '#fff2d9');
+    labelMat.scale.set(0.2, 0.045, 1);
     labelMat.position.set(0.03, 0.0, 0.139);
     group.add(labelMat);
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), new THREE.MeshBasicMaterial({ color: 0x74dbc1 }));
@@ -995,54 +1046,93 @@ export class Workbench3D {
       return point;
     };
     const portWorld = (index) => new THREE.Vector3(
-      psu.x - 0.1 + index * 0.065,
+      psu.x - 0.13 + index * 0.052,
       psu.y - 0.015,
       psu.z + 0.14,
     );
+    const rearZ = CASE_ORIGIN.z - 0.43;
+    const frontZ = MOBO.z + 0.055;
+    /* Orthogonal waypoints: port, behind the tray, through the grommet, then to the socket. */
+    const boardRoute = (port, grommet, dest) => {
+      const g = worldOf(grommet);
+      const d = worldOf(dest);
+      const laneX = psu.x + 0.23;
+      return [
+        port,
+        new THREE.Vector3(port.x, port.y + 0.07, port.z),
+        new THREE.Vector3(laneX, port.y + 0.07, port.z),
+        new THREE.Vector3(laneX, port.y + 0.07, rearZ),
+        new THREE.Vector3(laneX, g.y, rearZ),
+        new THREE.Vector3(g.x, g.y, rearZ),
+        new THREE.Vector3(g.x, g.y, g.z + 0.014),
+        new THREE.Vector3(g.x, g.y, frontZ),
+        new THREE.Vector3(g.x, d.y, frontZ),
+        new THREE.Vector3(d.x, d.y, frontZ),
+        new THREE.Vector3(d.x, d.y, d.z + 0.02),
+      ];
+    };
+    /* PCIe cable runs behind the tray then over the top of the GPU card. */
+    const gpuRoute = (port, grommet) => {
+      const g = worldOf(grommet);
+      const d = new THREE.Vector3(
+        INSTALL.gpu.x + 0.16,
+        INSTALL.gpu.y + 0.02,
+        INSTALL.gpu.z + 0.088,
+      );
+      const laneX = psu.x + 0.23;
+      return [
+        port,
+        new THREE.Vector3(port.x, port.y + 0.07, port.z),
+        new THREE.Vector3(laneX, port.y + 0.07, port.z),
+        new THREE.Vector3(laneX, port.y + 0.07, rearZ),
+        new THREE.Vector3(laneX, g.y, rearZ),
+        new THREE.Vector3(g.x, g.y, rearZ),
+        new THREE.Vector3(g.x, g.y, g.z + 0.014),
+        new THREE.Vector3(g.x, 1.33, frontZ),
+        new THREE.Vector3(d.x, 1.33, frontZ),
+        new THREE.Vector3(d.x, 1.33, d.z),
+        d,
+      ];
+    };
     const cableDefs = {
       atx24: {
         color: 0xeee1c8, radius: 0.012,
-        points: [
-          portWorld(0),
-          new THREE.Vector3(psu.x + 0.12, psu.y + 0.1, psu.z + 0.2),
-          worldOf(this.grommetRight),
-          new THREE.Vector3(MOBO.x + 0.245, MOBO.y + 0.02, MOBO.z + 0.032),
-        ],
+        points: boardRoute(portWorld(0), this.grommetRight, this.mobo24Pin),
       },
       cpu8: {
         color: 0xe6d6b9, radius: 0.009,
-        points: [
-          portWorld(1),
-          new THREE.Vector3(psu.x + 0.02, psu.y + 0.18, psu.z + 0.13),
-          worldOf(this.grommetTop),
-          new THREE.Vector3(MOBO.x - 0.18, MOBO.y + 0.245, MOBO.z + 0.032),
-        ],
+        points: boardRoute(portWorld(1), this.grommetTop, this.cpu8Pin),
       },
       pcie8: {
         color: 0xf2a3bd, radius: 0.009,
-        points: [
-          portWorld(2),
-          new THREE.Vector3(psu.x + 0.16, psu.y + 0.14, psu.z + 0.06),
-          worldOf(this.grommetBottom),
-          new THREE.Vector3(INSTALL.gpu.x + 0.16, INSTALL.gpu.y + 0.02, INSTALL.gpu.z + 0.088),
-        ],
+        points: gpuRoute(portWorld(2), this.grommetBottom),
       },
       front: {
         color: 0xd8c3a2, radius: 0.008,
-        points: [
-          worldOf(this.powerButton),
-          new THREE.Vector3(CASE_ORIGIN.x + 0.34, CASE_ORIGIN.y + 0.55, CASE_ORIGIN.z + 0.36),
-          new THREE.Vector3(CASE_ORIGIN.x + 0.34, CASE_ORIGIN.y + 0.18, CASE_ORIGIN.z + 0.1),
-          new THREE.Vector3(MOBO.x - 0.16, MOBO.y - 0.255, MOBO.z + 0.032),
-        ],
+        points: (() => {
+          const start = worldOf(this.powerButton);
+          const d = worldOf(this.frontPanelPins);
+          const laneX = psu.x + 0.25;
+          return [
+            start,
+            new THREE.Vector3(start.x, start.y - 0.12, start.z),
+            new THREE.Vector3(start.x, 0.99, start.z),
+            new THREE.Vector3(laneX, 0.99, start.z),
+            new THREE.Vector3(laneX, 0.99, rearZ),
+            new THREE.Vector3(d.x, 0.99, rearZ),
+            new THREE.Vector3(d.x, 0.99, frontZ),
+            new THREE.Vector3(d.x, d.y, frontZ),
+            new THREE.Vector3(d.x, d.y, d.z + 0.02),
+          ];
+        })(),
       },
     };
     this.cableGroups = {};
     Object.entries(cableDefs).forEach(([key, def]) => {
       const cable = new THREE.Group();
-      const curve = new THREE.CatmullRomCurve3(def.points, false, 'catmullrom', 0.35);
+      const curve = new THREE.CatmullRomCurve3(def.points, false, 'catmullrom', 0.06);
       const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 44, def.radius, 6, false),
+        new THREE.TubeGeometry(curve, 64, def.radius, 6, false),
         this.mat(def.color, { roughness: 0.76 }),
       );
       tube.castShadow = true;
@@ -1081,7 +1171,7 @@ export class Workbench3D {
     group.visible = false;
     this.root.add(group);
     this.addPickable(group, 'dust');
-    const count = 240;
+    const count = Math.max(24, Math.round(240 * (this.graphics?.particles ?? 1)));
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i += 1) {
       const gpuCluster = i >= count / 2;
@@ -1099,7 +1189,7 @@ export class Workbench3D {
     this.dustPoints = points;
 
     // fatter, softer puffs that read as volumetric dust
-    const puffCount = 70;
+    const puffCount = Math.max(8, Math.round(70 * (this.graphics?.particles ?? 1)));
     const puffPos = new Float32Array(puffCount * 3);
     for (let i = 0; i < puffCount; i += 1) {
       const gpuCluster = i >= puffCount / 2;
@@ -1316,7 +1406,7 @@ export class Workbench3D {
     part.looseCable.visible = false;
     part.dust.visible = false;
     this.pastePatch.visible = false;
-    this.cpuLatch.rotation.z = -0.85;
+    this.cpuLatch.rotation.z = -Math.PI / 2;
     this.latchOpen = true;
     this.setFanSpeed(0);
     this.caseLed.material.color.set(0xd9c8a9);
@@ -1583,7 +1673,7 @@ export class Workbench3D {
         audio.play('ratchet');
         this.animatePart(this.parts.cpu, INSTALL.cpu, new THREE.Euler(0, 0, 0), 0.72, () => {
           this.closeLatch();
-        });
+        }, 'y');
         this.addTween(0.8, () => {}, done);
         break;
       case 'fix-dust':
@@ -1602,24 +1692,29 @@ export class Workbench3D {
       case 'dark':
         done();
         break;
-      case 'fix-paste':
+      case 'fix-paste': {
+        audio.play('click');
+        this.animateTool('paste', INSTALL.cpu);
+        this.animatePart(this.parts.cooler, TRAY.cooler, new THREE.Euler(0, 0, 0), 0.4, () => {
+          this.pastePatch.visible = true;
+          this.pastePatch.material.color.set(0xe8dcc3);
+          this.pastePatch.scale.setScalar(0.4);
+          this.addTween(0.45, (t) => {
+            this.pastePatch.scale.setScalar(0.4 + t * 0.6);
+          }, () => {
+            this.animatePart(this.parts.cooler, INSTALL.cooler, new THREE.Euler(0, 0, 0), 0.55, done, 'y');
+          });
+        }, 'y');
+        break;
+      }
       case 'paste-new':
         audio.play('click');
+        this.animateTool('paste', INSTALL.cpu);
         this.pastePatch.visible = true;
         this.pastePatch.material.color.set(0xe8dcc3);
         this.addTween(0.6, (t) => {
           this.pastePatch.scale.setScalar(0.5 + t * 0.5);
-        }, () => {
-          if (step.action === 'fix-paste') {
-            const start = this.parts.cooler.position.clone();
-            this.addTween(0.5, (t) => {
-              this.parts.cooler.position.lerpVectors(start, INSTALL.cooler, easeOut(t));
-            }, done);
-          } else {
-            this.pastePatch.visible = true;
-            done();
-          }
-        });
+        }, done);
         break;
       case 'fix-ram':
         audio.play('cable');
@@ -1630,22 +1725,25 @@ export class Workbench3D {
         break;
       case 'install-ram':
         audio.play('cable');
-        this.animatePart(this.parts.ram, INSTALL.ram, new THREE.Euler(0, 0, 0), 0.55, done);
+        this.animatePart(this.parts.ram, INSTALL.ram, new THREE.Euler(0, 0, 0), 0.55, done, 'y');
         break;
       case 'install-cooler':
         audio.play('ratchet');
+        this.animateTool('screw', INSTALL.cooler);
         this.animatePart(this.parts.cooler, INSTALL.cooler, new THREE.Euler(0, 0, 0), 0.6, () => {
           this.parts.cooler.scale.setScalar(0.6);
           done();
-        });
+        }, 'y');
         break;
       case 'install-gpu':
         audio.play('ratchet');
-        this.animatePart(this.parts.gpu, INSTALL.gpu, new THREE.Euler(0, 0, 0), 0.6, done);
+        this.animateTool('screw', INSTALL.gpu);
+        this.animatePart(this.parts.gpu, INSTALL.gpu, new THREE.Euler(0, 0, 0), 0.6, done, 'z');
         break;
       case 'install-psu':
         audio.play('ratchet');
-        this.animatePart(this.parts.psu, INSTALL.psu, new THREE.Euler(0, 0, 0), 0.55, done);
+        this.animateTool('screw', INSTALL.psu);
+        this.animatePart(this.parts.psu, INSTALL.psu, new THREE.Euler(0, 0, 0), 0.55, done, 'y');
         break;
       case 'fix-cable':
         audio.play('cable');
@@ -1668,10 +1766,12 @@ export class Workbench3D {
         audio.play('spark');
         this.psuLed.material.color.set(0x69d7ba);
         this.caseLed.material.color.set(0x7fe0c2);
-        this.parts.psu.position.copy(INSTALL.psu);
         this.setFanSpeed(2.6);
         this.caseUnderLight.intensity = 2.0;
-        this.addTween(0.45, () => {}, done);
+        this.animateTool('screw', INSTALL.psu);
+        this.animatePart(this.parts.psu, TRAY.psu, new THREE.Euler(0, 0, 0), 0.4, () => {
+          this.animatePart(this.parts.psu, INSTALL.psu, new THREE.Euler(0, 0, 0), 0.55, done, 'y');
+        }, 'y');
         break;
       default:
         done();
@@ -1682,21 +1782,44 @@ export class Workbench3D {
   closeLatch() {
     if (!this.cpuLatch) return;
     const start = this.cpuLatch.rotation.z;
-    this.addTween(0.35, (t) => {
-      this.cpuLatch.rotation.z = start * (1 - easeOut(t));
+    this.addTween(0.42, (t) => {
+      this.cpuLatch.rotation.z = start * (1 - springOut(t, 10, 6));
     });
   }
 
-  animatePart(object, position, rotation, duration, onDone) {
-    const from = object.position.clone();
+  animatePart(object, position, rotation, duration, onDone, axis = 'y') {    const from = object.position.clone();
     const fromRot = object.rotation.clone();
+    const axisVector = axis === 'x'
+      ? new THREE.Vector3(1, 0, 0)
+      : axis === 'z' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const approach = position.clone().addScaledVector(axisVector, axis === 'z' ? 0.16 : 0.1);
     this.addTween(duration, (t) => {
-      const k = easeOut(t);
-      object.position.lerpVectors(from, position, k);
+      const k = Math.max(0, springOut(t, 11, 6));
+      if (k < 0.62) {
+        const f = easeOut(k / 0.62);
+        object.position.lerpVectors(from, approach, f);
+      } else {
+        object.position.lerpVectors(approach, position, clampNum((k - 0.62) / 0.38, 0, 1.06));
+      }
       object.rotation.x = fromRot.x + (rotation.x - fromRot.x) * k;
       object.rotation.y = fromRot.y + (rotation.y - fromRot.y) * k;
       object.rotation.z = fromRot.z + (rotation.z - fromRot.z) * k;
     }, onDone);
+  }
+
+  /* Tool picks up from the desk, arcs to the work point, then returns. */
+  animateTool(tool, target, duration = 0.55) {
+    const prop = this.toolProps?.[tool];
+    if (!prop || !target) return;
+    const origin = prop.home[0];
+    const delta = new THREE.Vector3(target.x - origin.x, target.y - origin.y, target.z - origin.z);
+    this.addTween(duration, (t) => {
+      const pulse = Math.pow(Math.sin(Math.PI * clampNum(t, 0, 1)), 0.7);
+      prop.items.forEach((item, index) => {
+        item.position.copy(prop.home[index]).addScaledVector(delta, pulse * 0.92);
+        item.position.y += 0.12 * pulse;
+      });
+    });
   }
 
   runPost() {

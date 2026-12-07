@@ -370,7 +370,7 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
 .event-feed {
   position: absolute;
   right: 14px;
-  top: 14px;
+  top: 58px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -418,6 +418,59 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
 .floor-actions .btn { font-size: 12px; padding: 7px 11px; border-radius: 11px; box-shadow: 0 3px 0 rgba(120, 73, 43, .28); }
 .floor-actions .btn-wood { box-shadow: 0 3px 0 #986038; }
 .floor-actions .btn-mint { box-shadow: 0 3px 0 #38ac98; }
+.floor-actions .btn-orange { box-shadow: 0 3px 0 #c98232; }
+
+.floor-switch {
+  position: absolute;
+  z-index: 6;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(205, 162, 105, .8);
+  background: rgba(255, 250, 235, .92);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(6px);
+}
+.floor-switch[hidden] { display: none; }
+.floor-switch .btn { font-size: 11px; padding: 6px 10px; border-radius: 9px; }
+.floor-switch .btn.is-active { background: #ffe4a8; border-color: #e6b45c; color: #7a4e18; }
+
+.tournament-banner {
+  position: absolute;
+  z-index: 7;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(300px, 40%);
+  padding: 8px 12px 9px;
+  border-radius: 13px;
+  border: 2px solid #e0b25c;
+  background: rgba(255, 248, 222, .95);
+  box-shadow: 0 4px 0 rgba(176, 124, 47, .25), var(--shadow-soft);
+  color: #7c5417;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  backdrop-filter: blur(6px);
+}
+.tournament-banner[hidden] { display: none; }
+.tournament-track {
+  margin-top: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(188, 152, 90, .25);
+  overflow: hidden;
+}
+.tournament-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f3c85e, #f09a5a);
+  transition: width .25s linear;
+}
 
 .legend {
   position: absolute;
@@ -854,6 +907,11 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
 @keyframes toast-out { to { opacity: 0; transform: translateX(12px) scale(.96); } }
 
 /* ---------- responsive ---------- */
+@media (max-width: 1420px) {
+  .stat-label { display: none; }
+  .stat { padding: 4px 7px; }
+}
+
 @media (max-width: 1340px) {
   .topbar { gap: 8px; padding: 0 10px; }
   .brand-tag { display: none; }
@@ -863,6 +921,8 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
   .stat strong { font-size: 12px; }
   .top-actions .chip-label { display: none; }
   .top-actions .btn-chip { width: 30px; height: 30px; padding: 0; justify-content: center; }
+  .top-actions #btn-graphics { width: auto; padding: 0 8px; }
+  .top-actions #btn-graphics .chip-label { display: inline; font-size: 10px; }
   .chip-ico { font-size: 15px; }
   .legend { display: none; }
 }
@@ -883,7 +943,10 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
   .floor-status { max-width: 70%; font-size: 10px; padding: 6px 9px; }
   .floor-actions { bottom: 9px; }
   .floor-actions .btn { font-size: 10px; padding: 6px 8px; }
-  .event-feed { top: 47px; max-width: 60%; }
+  .floor-switch { top: auto; bottom: 58px; right: 8px; padding: 4px; }
+  .floor-switch .btn { font-size: 9.5px; padding: 5px 8px; }
+  .tournament-banner { top: 58px; width: min(240px, 54%); font-size: 9.5px; padding: 6px 9px 7px; }
+  .event-feed { top: 100px; max-width: 60%; }
   .feed-item { font-size: 9.5px; padding: 4px 7px; }
   .side-panel { right: 12px; width: min(295px, calc(100% - 24px)); top: 54%; }
   .wb-head { height: 34px; padding: 0 6px 0 9px; }
@@ -1202,6 +1265,8 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
   .brand-icon { width: 30px; height: 30px; font-size: 16px; border-radius: 9px; }
   .top-actions { max-width: 46%; gap: 4px; }
   .top-actions .btn-chip { width: 28px; height: 28px; }
+  .top-actions #btn-graphics { width: auto; padding: 0 6px; }
+  .top-actions #btn-graphics .chip-label { display: inline; font-size: 9px; }
   .btn-icon { width: 28px; height: 28px; font-size: 13px; }
   .stat { padding: 3px 5px; gap: 3px; }
   .stat-ico { font-size: 12px; }
