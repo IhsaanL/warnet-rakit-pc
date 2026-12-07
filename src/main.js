@@ -8,7 +8,7 @@ import {
   setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
   GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
-  TOURNAMENT,
+  TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -56,6 +56,10 @@ const dom = {
   shopModal: $('shop-modal'),
   shopGrid: $('shop-grid'),
   shopNote: $('shop-note'),
+  warnetOsModal: $('warnetos-modal'),
+  warnetOsBody: $('warnetos-body'),
+  warnetOsNote: $('warnetos-note'),
+  warnetOsClock: $('warnetos-clock'),
   furnitureModal: $('furniture-modal'),
   furnitureGrid: $('furniture-grid'),
   furnitureNote: $('furniture-note'),
@@ -85,6 +89,7 @@ let mode = 'floor';
 let warnet = null;
 let workbench = null;
 let workbenchJob = null;
+let warnetOsTab = 'billing';
 let closeJobTimer = 0;
 let selectedStationId = null;
 let currentFloor = 1;
@@ -218,7 +223,7 @@ function startTournamentEvent() {
 
 /* ---------------- modals ---------------- */
 function closeModals() {
-  [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal].forEach((modal) => {
+  [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal].forEach((modal) => {
     if (modal) modal.hidden = true;
   });
 }
@@ -239,6 +244,99 @@ function openJobs() {
 function openShop() {
   renderShop();
   openModal(dom.shopModal);
+}
+
+function openWarnetOs(tab = 'billing') {
+  warnetOsTab = ['billing', 'shop', 'security'].includes(tab) ? tab : 'billing';
+  renderWarnetOs();
+  openModal(dom.warnetOsModal);
+}
+
+function renderWarnetOs(message = '') {
+  if (!dom.warnetOsBody) return;
+  document.querySelectorAll('[data-warnetos-tab]').forEach((button) => {
+    const active = button.dataset.warnetosTab === warnetOsTab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  if (dom.warnetOsClock) dom.warnetOsClock.textContent = `Hari ${state.day} · ${formatRupiah(state.cash)}`;
+  if (dom.warnetOsNote) dom.warnetOsNote.textContent = message;
+
+  if (warnetOsTab === 'billing') {
+    const sessions = state.stations.filter((station) => stationIsActive(station) && station.customer);
+    const total = sessions.reduce((sum, station) => {
+      const hours = Math.max(station.minutes / 60, 1 / 60);
+      return sum + hourlyRate(station) * hours;
+    }, 0);
+    dom.warnetOsBody.innerHTML = `
+      <section class="warnetos-summary">
+        <div><span>Sesi aktif</span><strong>${sessions.length}</strong></div>
+        <div><span>Tagihan berjalan</span><strong>${formatRupiah(total)}</strong></div>
+        <div><span>Tarif Reguler</span><strong>${formatRupiah(hourlyRate({ tier: 'standard' }))}/jam</strong></div>
+        <div><span>Tarif VIP</span><strong>${formatRupiah(hourlyRate({ tier: 'vip' }))}/jam</strong></div>
+      </section>
+      <section class="warnetos-list">
+        ${sessions.length ? sessions.map((station) => {
+          const minutes = Math.floor(station.minutes);
+          const due = hourlyRate(station) * Math.max(station.minutes / 60, 1 / 60);
+          const hw = stationHardware(station);
+          return `
+            <article class="warnetos-row">
+              <div class="warnetos-row-main">
+                <strong>${station.name}${station.tier === 'vip' ? ' • VIP' : ''}</strong>
+                <span>${station.customer.name} · ${Math.floor(minutes / 60)}j ${minutes % 60}m · ${formatRupiah(hourlyRate(station))}/jam</span>
+              </div>
+              <div class="warnetos-row-side">
+                <strong>${formatRupiah(due)}</strong>
+                <span>${hw.label} · ${hw.performanceScore} perf</span>
+              </div>
+            </article>`;
+        }).join('') : '<p class="job-empty">Belum ada pelanggan yang sedang bermain. Sesi kasir akan muncul di sini.</p>'}
+      </section>`;
+    return;
+  }
+
+  if (warnetOsTab === 'shop') {
+    dom.warnetOsBody.innerHTML = `
+      <p class="warnetos-hint">Stok sparepart untuk servis dan pesanan rakit. Pembelian langsung masuk inventaris.</p>
+      <div class="warnetos-shop">
+        ${HARDWARE_ITEMS.map((part) => {
+          const stock = state.inventory[part.id] || 0;
+          return `
+            <article class="warnetos-part">
+              <div class="warnetos-part-head"><span class="pill ${part.tier === 'high' ? 'cyan' : part.tier === 'mid' ? 'good' : ''}">${part.cat}</span><strong>${part.name}</strong></div>
+              <p>${part.stats}</p>
+              <div class="shop-meta">
+                <span class="shop-price">${formatRupiah(part.price)}</span>
+                <span class="warnetos-stock">Stok ${stock}</span>
+                <button class="btn btn-mint" type="button" data-buy-part="${part.id}">Beli</button>
+              </div>
+            </article>`;
+        }).join('')}
+      </div>`;
+    return;
+  }
+
+  const watts = currentWatts();
+  const temp = roomTemperature();
+  const overload = watts / Math.max(1, state.maxPowerWatts);
+  const alerts = Array.isArray(state.alerts) ? state.alerts.slice(0, 8) : [];
+  const rows = [
+    { label: 'Beban listrik', value: `${watts}W / ${state.maxPowerWatts}W`, tone: overload > 0.9 ? 'bad' : 'good' },
+    { label: 'Suhu ruangan', value: `${temp}°C`, tone: temp > 31 ? 'bad' : temp > 28 ? 'warn' : 'good' },
+    { label: 'PSU aktif', value: state.stations.filter(stationIsActive).map((station) => `${station.name}: ${stationHardware(station).psuCapacity}W`).join(' · ') || 'Belum ada PC', tone: 'neutral' },
+    { label: 'Pelanggaran', value: `${alerts.filter((alert) => alert.tone === 'bad').length} laporan`, tone: alerts.some((alert) => alert.tone === 'bad') ? 'bad' : 'good' },
+  ];
+  dom.warnetOsBody.innerHTML = `
+    <section class="warnetos-security-grid">
+      ${rows.map((row) => `<div class="security-stat ${row.tone}"><span>${row.label}</span><strong>${row.value}</strong></div>`).join('')}
+    </section>
+    <section class="warnetos-log">
+      <h3>📋 Log keamanan &amp; daya</h3>
+      ${alerts.length ? alerts.map((alert) => `
+        <p class="log-line ${alert.tone}"><span>${new Date(alert.at || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>${alert.text}</p>
+      `).join('') : '<p class="job-empty">Belum ada insiden. AC adem, PSU stabil, pelanggan santai.</p>'}
+    </section>`;
 }
 
 function openFurniture() {
@@ -831,6 +929,10 @@ function openWorkbench(job) {
 
 function handleJobComplete(result) {
   if (!result) return;
+  if (result.mode === 'repair' && !result.diagHealthy) {
+    toast('Diagnostic Monitor belum SYSTEM HEALTHY. Repair belum bisa ditagih.', 'bad');
+    return;
+  }
   if (result.mode === 'repair') {
     const info = repairStation(result.stationId);
     if (info) {
@@ -1084,6 +1186,7 @@ dom.btnHideUi?.addEventListener('click', toggleUi);
 $('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden = true; });
 $('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });
 $('btn-shop-close')?.addEventListener('click', () => { dom.shopModal.hidden = true; });
+$('btn-warnetos-close')?.addEventListener('click', () => { dom.warnetOsModal.hidden = true; });
 $('btn-furniture-close')?.addEventListener('click', () => { dom.furnitureModal.hidden = true; });
 $('btn-manage-close')?.addEventListener('click', () => { dom.manageModal.hidden = true; });
 $('btn-staff-close')?.addEventListener('click', () => { dom.staffModal.hidden = true; });
@@ -1114,6 +1217,31 @@ dom.shopModal?.addEventListener('click', (event) => {
   }
   const buy = event.target.closest('[data-buy]');
   if (buy && !buy.disabled) buyItem(buy.dataset.buy);
+});
+
+dom.warnetOsModal?.addEventListener('click', (event) => {
+  if (event.target === dom.warnetOsModal) {
+    dom.warnetOsModal.hidden = true;
+    return;
+  }
+  const tab = event.target.closest('[data-warnetos-tab]');
+  if (tab) {
+    warnetOsTab = tab.dataset.warnetosTab;
+    renderWarnetOs();
+    return;
+  }
+  const part = event.target.closest('[data-buy-part]');
+  if (part && !part.disabled) {
+    const result = buyHardwarePart(part.dataset.buyPart);
+    toast(result.message, result.ok ? 'good' : 'bad');
+    if (result.ok) {
+      audio.play('cash');
+      refreshHud();
+      renderWarnetOs(result.message);
+    } else {
+      renderWarnetOs(result.message);
+    }
+  }
 });
 
 dom.furnitureModal?.addEventListener('click', (event) => {
@@ -1209,7 +1337,7 @@ window.addEventListener('keydown', (event) => {
     if (!started || event.ctrlKey || event.metaKey || event.altKey) return;
     const tag = event.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return;
-    const modalOpen = [dom.jobsModal, dom.shopModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
+    const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
       .some((modal) => modal && !modal.hidden);
     if (modalOpen) return;
     event.preventDefault();
@@ -1221,6 +1349,7 @@ window.addEventListener('keydown', (event) => {
   if (lanGame.isOpen()) { lanGame.close(true); return; }
   if (!dom.jobsModal.hidden) { dom.jobsModal.hidden = true; return; }
   if (!dom.shopModal.hidden) { dom.shopModal.hidden = true; return; }
+  if (!dom.warnetOsModal.hidden) { dom.warnetOsModal.hidden = true; return; }
   if (!dom.furnitureModal.hidden) { dom.furnitureModal.hidden = true; return; }
   if (!dom.manageModal.hidden) { dom.manageModal.hidden = true; return; }
   if (!dom.staffModal.hidden) { dom.staffModal.hidden = true; return; }
@@ -1247,6 +1376,7 @@ if (dom.warnetCanvas) {
       renderStationPanel(station);
     },
     onOpenShop: openShop,
+    onOpenWarnetOs: () => openWarnetOs('billing'),
     onPowerFuse: openPowerPanel,
     onOpenWorkbench: openJobs,
   });

@@ -166,6 +166,7 @@
             <div class="progress-track"><div id="wb-progress-bar" class="progress-bar"></div></div>
             <strong id="wb-progress-text">0%</strong>
           </div>
+          <div id="wb-spec" class="wb-spec" aria-live="polite"></div>
         </div>
 
         <div class="wb-right">
@@ -198,6 +199,27 @@
               <div class="progress-track"><div id="wb-bench-bar" class="progress-bar hot"></div></div>
             </div>
             <p class="hint" id="wb-result" aria-live="polite"></p>
+          </div>
+
+          <div id="wb-diag" class="card wb-diag" hidden aria-live="polite">
+            <div class="diag-head">
+              <h3>🖥️ Diagnostic Monitor</h3>
+              <span id="wb-diag-status" class="diag-status">NO POWER</span>
+            </div>
+            <div class="diag-rails">
+              <div><span>+12V</span><strong id="wb-diag-12v">—</strong></div>
+              <div><span>+5V</span><strong id="wb-diag-5v">—</strong></div>
+              <div><span>+3.3V</span><strong id="wb-diag-33v">—</strong></div>
+            </div>
+            <div class="diag-temps">
+              <span>Idle <strong id="wb-diag-idle">—</strong></span>
+              <span>Load <strong id="wb-diag-load">—</strong></span>
+            </div>
+            <div class="test-row">
+              <button id="wb-diag-run" class="btn btn-mint" type="button">⚡ Power On / Run Stress Test</button>
+              <button id="wb-diag-complete" class="btn btn-orange" type="button" disabled>✅ Complete Repair</button>
+            </div>
+            <p id="wb-diag-note" class="hint">Semua kerusakan harus beres. Jalankan POST, lalu stress test sampai SYSTEM HEALTHY.</p>
           </div>
         </div>
 
@@ -232,6 +254,26 @@
       <p class="modal-sub">Belanja komponen, dekorasi, dan upgrade meja biar pelanggan makin betah.</p>
       <div id="shop-grid" class="shop-grid"></div>
       <p id="shop-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <div id="warnetos-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="warnetos-title">
+    <div class="modal-card warnetos-card">
+      <button id="btn-warnetos-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup WarnetOS">✕</button>
+      <header class="warnetos-head">
+        <div>
+          <p class="eyebrow">Kasir • WarnetOS</p>
+          <h2 id="warnetos-title">🖥️ WarnetOS</h2>
+        </div>
+        <span id="warnetos-clock" class="pill cyan">Hari 1</span>
+      </header>
+      <nav class="warnetos-tabs" role="tablist" aria-label="Menu kasir">
+        <button class="warnetos-tab is-active" type="button" role="tab" data-warnetos-tab="billing">🧾 Billing</button>
+        <button class="warnetos-tab" type="button" role="tab" data-warnetos-tab="shop">🧰 Sparepart</button>
+        <button class="warnetos-tab" type="button" role="tab" data-warnetos-tab="security">🛡️ Security &amp; Power</button>
+      </nav>
+      <div id="warnetos-body" class="warnetos-body"></div>
+      <p id="warnetos-note" class="shop-note" aria-live="polite"></p>
     </div>
   </div>
 

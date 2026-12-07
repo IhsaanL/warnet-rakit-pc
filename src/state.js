@@ -43,6 +43,90 @@ export const BASE_PRICES = {
   teh: 800,
 };
 
+/* Realistic hardware tiers shared by the 3D bench, billing, power, and heat sims. */
+export const HARDWARE_TIERS = {
+  budget: {
+    label: 'Budget',
+    parts: {
+      cpu: { name: 'Intel Core i3-12100F', perf: 38, watts: 58, heat: 35 },
+      gpu: { name: 'GeForce GTX 1650 Single Fan', perf: 34, watts: 75, heat: 60 },
+      ram: { name: 'DDR4 16GB 3200', perf: 16, watts: 6, heat: 8 },
+      psu: { name: '450W 80+ Bronze', perf: 10, watts: 12, heat: 12, capacity: 450 },
+      cooler: { name: 'Boxed Stock Cooler', perf: 8, watts: 4, heat: 4 },
+    },
+  },
+  mid: {
+    label: 'Mid-Range',
+    parts: {
+      cpu: { name: 'AMD Ryzen 5 5600', perf: 58, watts: 65, heat: 48 },
+      gpu: { name: 'GeForce RTX 3060 Dual', perf: 55, watts: 170, heat: 120 },
+      ram: { name: 'DDR4 32GB 3600', perf: 30, watts: 8, heat: 10 },
+      psu: { name: '650W 80+ Bronze Modular', perf: 16, watts: 15, heat: 16, capacity: 650 },
+      cooler: { name: 'Tower Heatsink 4-Pipe', perf: 18, watts: 5, heat: 5 },
+    },
+  },
+  high: {
+    label: 'High-End',
+    parts: {
+      cpu: { name: 'Intel Core i7-13700K', perf: 82, watts: 125, heat: 95 },
+      gpu: { name: 'GeForce RTX 4070 Ti Triple', perf: 88, watts: 285, heat: 190 },
+      ram: { name: 'DDR5 32GB 6000 RGB', perf: 40, watts: 10, heat: 12 },
+      psu: { name: '750W 80+ Gold Modular', perf: 22, watts: 18, heat: 18, capacity: 750 },
+      cooler: { name: 'AIO 360mm ARGB', perf: 30, watts: 10, heat: 8 },
+    },
+  },
+};
+
+export const HARDWARE = Object.fromEntries(Object.entries(HARDWARE_TIERS).map(([tier, def]) => {
+  const parts = def.parts;
+  return [tier, {
+    tier,
+    label: def.label,
+    parts,
+    performanceScore: parts.cpu.perf + parts.gpu.perf + parts.ram.perf + parts.psu.perf + parts.cooler.perf,
+    wattage: parts.cpu.watts + parts.gpu.watts + parts.ram.watts + parts.psu.watts + parts.cooler.watts,
+    heatOutput: parts.cpu.heat + parts.gpu.heat + parts.ram.heat + parts.psu.heat + parts.cooler.heat,
+    psuCapacity: parts.psu.capacity,
+  }];
+}));
+
+export function stationHardwareTier(station) {
+  if (!station) return 'budget';
+  if (station.customRig) return 'high';
+  return station.tier === 'vip' ? 'mid' : 'budget';
+}
+
+export function stationHardware(station) {
+  return HARDWARE[stationHardwareTier(station)];
+}
+
+/* Build customers pick hardware that matches their stated budget. */
+export function orderHardwareTier(order) {
+  if (!order) return 'budget';
+  const budget = Number(order.budget) || 0;
+  if (budget >= 9.5) return 'high';
+  if (budget >= 7) return 'mid';
+  return 'budget';
+}
+
+export const HARDWARE_ITEMS = [
+  { id: 'cpu-i3-12100f', cat: 'CPU', tier: 'budget', name: 'Intel Core i3-12100F', price: 1250000, stats: '4C/8T · 58W · perf 38' },
+  { id: 'cpu-r5-5600', cat: 'CPU', tier: 'mid', name: 'AMD Ryzen 5 5600', price: 2350000, stats: '6C/12T · 65W · perf 58' },
+  { id: 'cpu-i7-13700k', cat: 'CPU', tier: 'high', name: 'Intel Core i7-13700K', price: 5200000, stats: '16C/24T · 125W · perf 82' },
+  { id: 'gpu-gtx1650', cat: 'GPU', tier: 'budget', name: 'GeForce GTX 1650 Single Fan', price: 1800000, stats: '75W · 1 fan · perf 34' },
+  { id: 'gpu-rtx3060', cat: 'GPU', tier: 'mid', name: 'GeForce RTX 3060 Dual', price: 4200000, stats: '170W · 2 fan · perf 55' },
+  { id: 'gpu-rtx4070ti', cat: 'GPU', tier: 'high', name: 'GeForce RTX 4070 Ti Triple', price: 8500000, stats: '285W · 3 fan · RGB · perf 88' },
+  { id: 'ram-ddr4-16', cat: 'RAM', tier: 'budget', name: 'DDR4 16GB 3200', price: 650000, stats: 'Bare PCB · 6W · perf 16' },
+  { id: 'ram-ddr4-32', cat: 'RAM', tier: 'mid', name: 'DDR4 32GB 3600', price: 1250000, stats: 'Aluminium heatsink · 8W · perf 30' },
+  { id: 'ram-ddr5-32', cat: 'RAM', tier: 'high', name: 'DDR5 32GB 6000 RGB', price: 2100000, stats: 'RGB diffuser · 10W · perf 40' },
+  { id: 'psu-450-bronze', cat: 'PSU', tier: 'budget', name: '450W 80+ Bronze', price: 550000, stats: 'Non-modular · 450W · 12W' },
+  { id: 'psu-650-bronze', cat: 'PSU', tier: 'mid', name: '650W 80+ Bronze Modular', price: 950000, stats: 'Modular · 650W · 15W' },
+  { id: 'psu-750-gold', cat: 'PSU', tier: 'high', name: '750W 80+ Gold Modular', price: 1450000, stats: 'Modular · 750W · 18W' },
+  { id: 'cooler-stock', cat: 'Cooler', tier: 'budget', name: 'Boxed Stock Cooler', price: 180000, stats: 'Round low-profile · 4W · perf 8' },
+  { id: 'cooler-tower', cat: 'Cooler', tier: 'mid', name: 'Tower Heatsink 4-Pipe', price: 480000, stats: '120mm fan · 5W · perf 18' },
+  { id: 'cooler-aio360', cat: 'Cooler', tier: 'high', name: 'AIO 360mm ARGB', price: 1650000, stats: '3-fan radiator · 10W · perf 30' },
+];
+
 export const STAFF_TYPES = [
   {
     id: 'operator', emoji: '🧑‍💼', name: 'Kasir & Pelayan', fee: 450000, wage: 60000,
@@ -309,6 +393,7 @@ export function defaultState() {
       nvmeHeatsink: 0, ddr5Rgb: 0, psuGold: 0,
     },
     tournament: { active: false, remaining: 0, startedAt: 0, lastResult: null },
+    alerts: [],
     buildOrders: BUILD_TEMPLATES.slice(0, 3).map((o) => ({ ...o })),
     activeOrderId: null,
     savedAt: Date.now(),
@@ -344,6 +429,7 @@ function loadGame() {
     merged.decorOff = { ...fresh.decorOff, ...(parsed.decorOff || {}) };
     merged.expansions = { ...fresh.expansions, ...(parsed.expansions || {}) };
     merged.tournament = { ...fresh.tournament };
+    merged.alerts = Array.isArray(parsed.alerts) ? parsed.alerts.slice(0, 12) : [];
     const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
     merged.maxPowerWatts = validWatts ? Number(parsed.maxPowerWatts) : POWER_BASE_WATTS;
     merged.powerTripped = false;
@@ -438,7 +524,8 @@ export function stationIsActive(station) {
 export function hourlyRate(station) {
   const tier = station.tier === 'vip' ? 'vip' : 'reguler';
   const configured = Number(state.pricing?.[tier]) || BASE_PRICES[tier];
-  let base = configured + (station.caseFan ? 350 : 0);
+  const perfBonus = Math.round(stationHardware(station).performanceScore * 7);
+  let base = configured + perfBonus + (station.caseFan ? 350 : 0);
   if (station.customRig) base = Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
   return base;
 }
@@ -452,8 +539,8 @@ export function currentWatts() {
   let watts = 110; // kasir, lampu dasar, monitor standby
   state.stations.forEach((station) => {
     if (!stationIsActive(station)) return;
-    watts += 230;
-    if (station.customRig) watts += 25;
+    watts += 60 + stationHardware(station).wattage;
+    if (station.caseFan) watts += 12;
   });
   if (decorVisible('ac')) watts += 420;
   if (decorVisible('fan')) watts += 55;
@@ -462,6 +549,10 @@ export function currentWatts() {
   if (state.router.owned) watts += 18;
   if (state.tournament?.active) watts += state.stations.filter(stationIsActive).length * 45;
   return watts;
+}
+
+export function dailyElectricityBill() {
+  return Math.round(currentWatts() * 4.5);
 }
 
 export function nextPowerStep() {
@@ -516,8 +607,10 @@ export function comfortRating() {
 
 /* Active PCs heat the room; AC and fans fight back. Drives happiness decay in the 2D sim. */
 export function roomTemperature() {
-  const active = state.stations.filter(stationIsActive).length;
-  let temp = 26.8 + active * 0.5;
+  const heat = state.stations
+    .filter(stationIsActive)
+    .reduce((sum, station) => sum + stationHardware(station).heatOutput, 0);
+  let temp = 26.6 + heat / 260;
   if (decorVisible('ac')) temp -= 5.4;
   if (decorVisible('fan')) temp -= 1.7;
   if (state.expansions?.floor2) temp -= 0.6;
@@ -811,6 +904,22 @@ export function buyShopItem(itemId) {
   return { ok: true, message: `${item.name} berhasil dibeli!` };
 }
 
+export function buyHardwarePart(partId) {
+  const part = HARDWARE_ITEMS.find((entry) => entry.id === partId);
+  if (!part) return { ok: false, message: 'Sparepart tidak ditemukan.' };
+  if (state.cash < part.price) return { ok: false, message: 'Kas belum cukup untuk sparepart ini.' };
+  state.cash -= part.price;
+  state.inventory[part.id] = (state.inventory[part.id] || 0) + 1;
+  saveGame();
+  return { ok: true, message: `${part.name} masuk inventaris.` };
+}
+
+export function logAlert(text, tone = 'warn') {
+  state.alerts = Array.isArray(state.alerts) ? state.alerts : [];
+  state.alerts.unshift({ text, tone, at: Date.now() });
+  state.alerts = state.alerts.slice(0, 12);
+}
+
 export function ensureBuildOrders() {
   const available = state.buildOrders.filter((order) => !order.done);
   while (available.length < 3) {
@@ -856,7 +965,8 @@ export function cancelActiveOrder() {
 export function settleCustomer(station, satisfaction) {
   const customer = station.customer;
   if (!customer) return 0;
-  const tipRate = station.customRig ? 0.18 : 0.12;
+  const perfFactor = 1 + stationHardware(station).performanceScore / 800;
+  const tipRate = (station.customRig ? 0.18 : 0.12) * perfFactor;
   const tip = satisfaction > 80
     ? Math.round(station.income * tipRate * priceFairness(station))
     : 0;
@@ -873,8 +983,10 @@ export function nextDay() {
   addCash(bonus);
   const wages = dailyWages();
   if (wages > 0) state.cash = Math.max(0, state.cash - wages);
+  const power = dailyElectricityBill();
+  state.cash = Math.max(0, state.cash - power);
   saveGame();
-  return { bonus, wages };
+  return { bonus, wages, power };
 }
 
 /* 60-second high-load esports event. Unlocks once the ruko has been expanded. */

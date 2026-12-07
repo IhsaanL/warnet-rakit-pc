@@ -658,6 +658,8 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.2px; }
   right: 17px;
   top: 62px;
   width: 300px;
+  max-height: calc(100% - 112px);
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1603,4 +1605,137 @@ body.ui-hidden .hide-ui-btn:hover { opacity: .85; }
   .hide-ui-btn { top: 60px; right: 8px; bottom: auto; width: 30px; height: 30px; font-size: 13px; }
   .floor-actions { gap: 6px; padding: 5px; max-width: calc(100% - 16px); }
   .floor-actions .btn { font-size: 9px; padding: 5px 7px; }
+}
+
+/* ---------- workbench hardware spec ---------- */
+.wb-spec {
+  margin-top: 11px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #111a19, #0b1211);
+  border: 1.5px solid #2c4f49;
+  color: #bdf3e7;
+  font-size: 9.5px;
+  line-height: 1.4;
+  box-shadow: inset 0 1px 0 rgba(126, 227, 205, .12);
+}
+.wb-spec .spec-head { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #6ee7d4; margin-bottom: 5px; }
+.wb-spec .spec-head strong { text-transform: uppercase; letter-spacing: .6px; }
+.wb-spec .spec-head span { color: #f1c66a; font-weight: 800; }
+.wb-spec dl { margin: 0; display: grid; gap: 3px; }
+.wb-spec dl div { display: grid; grid-template-columns: 40px 1fr; gap: 5px; }
+.wb-spec dt { color: #6d9a91; font-weight: 800; }
+.wb-spec dd { margin: 0; color: #d7fff5; font-weight: 700; }
+.wb-spec p { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid rgba(110, 231, 212, .16); color: #f1c66a; font-weight: 800; }
+
+/* ---------- diagnostic monitor ---------- */
+.wb-diag {
+  padding: 11px;
+  background: linear-gradient(160deg, #0d1514, #080d0c);
+  border-color: #2d5a52;
+  color: #d7fff5;
+  box-shadow: 0 6px 20px rgba(10, 24, 21, .35), inset 0 1px 0 rgba(110, 231, 212, .12);
+}
+.wb-diag .diag-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.wb-diag .diag-head h3 { margin: 0; font-size: 12px; color: #8ff2df; }
+.diag-status {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: .35px;
+  background: rgba(255, 138, 114, .16);
+  border: 1px solid rgba(255, 138, 114, .45);
+  color: #ff9b85;
+  white-space: nowrap;
+}
+.diag-status.good { background: rgba(110, 231, 168, .14); border-color: rgba(110, 231, 168, .45); color: #7ef0b2; }
+.diag-rails { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 6px; }
+.diag-rails div { padding: 5px 6px; border-radius: 8px; background: rgba(110, 231, 212, .06); border: 1px solid rgba(110, 231, 212, .14); }
+.diag-rails span { display: block; font-size: 8px; color: #6d9a91; font-weight: 800; letter-spacing: .4px; }
+.diag-rails strong { display: block; margin-top: 2px; font-size: 11px; color: #6ee7d4; font-variant-numeric: tabular-nums; }
+.diag-temps { display: flex; justify-content: space-between; gap: 6px; font-size: 9px; color: #6d9a91; font-weight: 800; margin-bottom: 8px; }
+.diag-temps strong { color: #f1c66a; margin-left: 2px; }
+.wb-diag .test-row { flex-direction: column; gap: 5px; }
+.wb-diag .test-row .btn { width: 100%; font-size: 9.5px; padding: 7px 5px; box-shadow: 0 2px 0 rgba(0, 0, 0, .28); }
+.wb-diag .hint { color: #7fa9a1; font-size: 9.5px; margin-top: 7px; }
+
+/* ---------- WarnetOS cashier modal ---------- */
+.warnetos-card {
+  width: min(980px, 100%);
+  background:
+    radial-gradient(circle at 100% 0, #203c38, transparent 38%),
+    linear-gradient(160deg, #10201d, #0a1311);
+  border: 3px solid #2f6158;
+  box-shadow: 0 10px 0 rgba(12, 36, 32, .5), 0 32px 60px rgba(4, 16, 14, .55);
+  color: #d7fff5;
+}
+.warnetos-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-right: 40px; }
+.warnetos-head h2 { color: #8ff2df; font-size: 26px; }
+.warnetos-head .eyebrow { color: #71a89e; }
+.warnetos-card .modal-close { background: rgba(110, 231, 212, .08); border-color: #2f6158; color: #8ff2df; box-shadow: none; }
+.warnetos-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 13px 0 12px; }
+.warnetos-tab {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #2f6158;
+  background: rgba(110, 231, 212, .05);
+  color: #8bc5ba;
+  font: 800 11px "Nunito", sans-serif;
+  cursor: pointer;
+}
+.warnetos-tab.is-active { background: #6ee7d4; border-color: #6ee7d4; color: #08201b; box-shadow: 0 3px 0 #3fae9e; }
+.warnetos-body { display: grid; gap: 11px; }
+.warnetos-hint { margin: 0; color: #82b3aa; font-size: 11px; }
+.warnetos-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.warnetos-summary div { padding: 9px 10px; border-radius: 12px; background: rgba(110, 231, 212, .06); border: 1px solid rgba(110, 231, 212, .16); }
+.warnetos-summary span { display: block; font-size: 9px; color: #71a89e; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; }
+.warnetos-summary strong { display: block; margin-top: 3px; color: #d7fff5; font-size: 15px; }
+.warnetos-list { display: grid; gap: 6px; max-height: 330px; overflow: auto; padding-right: 3px; }
+.warnetos-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 11px; background: rgba(255, 255, 255, .035); border: 1px solid rgba(110, 231, 212, .12); }
+.warnetos-row-main strong { display: block; color: #c9fff1; font-size: 11.5px; }
+.warnetos-row-main span { display: block; margin-top: 2px; color: #82b3aa; font-size: 10px; }
+.warnetos-row-side { text-align: right; flex: 0 0 auto; }
+.warnetos-row-side strong { display: block; color: #f1c66a; font-size: 12px; }
+.warnetos-row-side span { display: block; color: #71a89e; font-size: 9px; }
+.warnetos-card .job-empty { color: #82b3aa; font-size: 11px; }
+.warnetos-shop { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; max-height: 420px; overflow: auto; padding-right: 3px; }
+.warnetos-part { padding: 9px 10px; border-radius: 11px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(110, 231, 212, .14); display: flex; flex-direction: column; gap: 4px; }
+.warnetos-part-head { display: flex; align-items: center; gap: 6px; }
+.warnetos-part-head strong { font-size: 10.5px; color: #d7fff5; line-height: 1.25; }
+.warnetos-part p { margin: 0; font-size: 9px; color: #82b3aa; }
+.warnetos-part .shop-meta { margin-top: auto; }
+.warnetos-part .shop-price { color: #f1c66a; font-size: 10px; }
+.warnetos-part .btn { font-size: 9px; padding: 4px 8px; border-radius: 8px; box-shadow: 0 2px 0 #3fae9e; }
+.warnetos-stock { font-size: 9px; color: #71a89e; font-weight: 800; }
+.warnetos-security-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.security-stat { padding: 10px 11px; border-radius: 11px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(110, 231, 212, .14); }
+.security-stat span { display: block; font-size: 9px; color: #71a89e; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; }
+.security-stat strong { display: block; margin-top: 4px; font-size: 11px; color: #d7fff5; line-height: 1.4; }
+.security-stat.good strong { color: #7ef0b2; }
+.security-stat.warn strong { color: #f1c66a; }
+.security-stat.bad strong { color: #ff9b85; }
+.warnetos-log { padding: 10px 11px; border-radius: 11px; background: rgba(0, 0, 0, .18); border: 1px solid rgba(110, 231, 212, .12); }
+.warnetos-log h3 { margin: 0 0 6px; font-size: 11px; color: #8ff2df; }
+.log-line { display: flex; gap: 8px; margin: 4px 0; font-size: 10px; color: #b7d8d2; }
+.log-line span { flex: 0 0 auto; color: #71a89e; font-variant-numeric: tabular-nums; }
+.log-line.bad { color: #ffb4a2; }
+.log-line.warn { color: #f1d08a; }
+.log-line.good { color: #9ef0c2; }
+.warnetos-card .shop-note { color: #9ef0c2; }
+
+@media (max-width: 760px) {
+  .warnetos-summary { grid-template-columns: 1fr 1fr; }
+  .warnetos-shop { grid-template-columns: 1fr; }
+  .warnetos-security-grid { grid-template-columns: 1fr; }
+  .warnetos-row { align-items: flex-start; }
+}
+@media (max-width: 560px) {
+  .wb-spec { font-size: 9px; }
+  .wb-diag .test-row .btn { font-size: 8.5px; }
+  .warnetos-card { padding: 17px 14px; }
+  .warnetos-head h2 { font-size: 21px; }
+  .warnetos-tab { font-size: 9.5px; padding: 6px 9px; }
+  .warnetos-summary { grid-template-columns: 1fr 1fr; }
 }

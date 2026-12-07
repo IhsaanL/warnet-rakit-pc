@@ -4,7 +4,7 @@ import {
   settleCustomer, rollFault, saveGame, stationIsActive, comfortRating,
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
-  tickTournament, GRAPHICS, getGraphicsQuality,
+  tickTournament, GRAPHICS, getGraphicsQuality, logAlert,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -424,6 +424,7 @@ export class Warnet2D {
         addCash(-owes);
         this.addFeed(`💨 ${customer.name} kabur tanpa bayar! Kejar & klik dia!`, 'bad');
         this.notify(`💨 ${customer.name} kabur! Klik dia sebelum keluar pintu.`, 'bad');
+        logAlert(`${customer.name} kabur tanpa bayar di ${station.name}`, 'bad');
         audio.play('error');
       }
       station.customer = null;
@@ -497,6 +498,7 @@ export class Warnet2D {
     }
     this.addFeed(`${station.name}: ${fault.icon} ${fault.label}!`, 'bad');
     this.notify(`⚠️ ${station.name} rusak: ${fault.label}. Klik meja untuk servis!`, 'bad');
+    logAlert(`${station.name} rusak: ${fault.label}`, 'warn');
     this.burstSparks(station);
     audio.play('spark');
     const protection = state.upgrades.ups ? 0.72 : 1;
@@ -572,6 +574,7 @@ export class Warnet2D {
       });
       this.addFeed(`😠 ${station.customer.name} mengamuk di ${station.name}! Klik untuk menenangkan.`, 'bad');
       this.notify(`😠 ${station.customer.name} rusuh! Klik pelanggan untuk menegur.`, 'bad');
+      logAlert(`Pelanggan rusuh di ${station.name}: ${station.customer.name}`, 'bad');
       audio.play('error');
       return;
     }
@@ -588,6 +591,7 @@ export class Warnet2D {
     });
     this.addFeed(`🕵️ Sosok mencurigakan mendekati ${target.name}!`, 'bad');
     this.notify('🕵️ Maling mendekati PC kosong! Klik dia sebelum kabur.', 'bad');
+    logAlert(`Maling mendekati ${target.name}`, 'bad');
     audio.play('error');
   }
 
@@ -1176,7 +1180,7 @@ export class Warnet2D {
       this.addFeed('Mie kuah hangat siap diantar.', 'warn');
       audio.play('order');
     } else if (hit.type === 'cashier') {
-      this.callbacks.onOpenShop?.();
+      (this.callbacks.onOpenWarnetOs || this.callbacks.onOpenShop)?.();
     } else if (hit.type === 'workbench') {
       this.callbacks.onOpenWorkbench?.();
     } else if (hit.type === 'fusebox') {
@@ -3747,7 +3751,7 @@ export class Warnet2D {
       alert: '🔧 Servis PC',
       order: '🍜 Antar Pesanan',
       router: state.router.online ? '📶 WiFi Aman' : '🔄 Reboot Router',
-      cashier: '🛍️ Buka Toko',
+      cashier: '🖥️ Buka WarnetOS',
       snack: '🍳 Dapur Mini',
       workbench: '🔧 Buka Meja Rakit',
     };
