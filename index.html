@@ -74,10 +74,10 @@
         <span class="stat-label">Pelanggan</span>
         <strong id="hud-customers" class="stat-value">0</strong>
       </div>
-      <div class="stat" title="Hari ke">
+      <div class="stat stat-clock" title="Hari, hari, dan jam in-game">
         <span class="stat-ico" aria-hidden="true">☀️</span>
-        <span class="stat-label">Hari</span>
-        <strong id="hud-day" class="stat-value">1</strong>
+        <strong id="hud-day" class="stat-value">Hari 1 • Senin • 08:00</strong>
+        <button id="btn-time-speed" class="time-speed" type="button" aria-label="Kecepatan waktu 1x" title="Waktu 1x — klik untuk 2x.">1x</button>
       </div>
       <div class="stat stat-power" id="hud-power-wrap" title="Beban listrik / kapasitas PLN">
         <span class="stat-ico" aria-hidden="true">⚡</span>
@@ -403,6 +403,7 @@
     </div>
   </div>
 
+  <div id="day-recap-stack" class="day-recap-stack" aria-live="polite"></div>
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <button id="btn-hide-ui" class="hide-ui-btn" type="button" aria-label="Sembunyikan UI" aria-pressed="false" title="Sembunyikan UI (H)">👁️</button>
 

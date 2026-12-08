@@ -3,13 +3,13 @@ import {
   state, saveGame, resetGame, formatRupiah, addCash, spendCash, hourlyRate,
   repairStation, upgradeCondition, installCustomRig, installCaseFan,
   buyShopItem, ensureBuildOrders, completeBuildOrder, acceptBuildOrder,
-  cancelActiveOrder, nextDay, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
+  cancelActiveOrder, advanceGameClock, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
   setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
   GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
   TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
-  financeSummary, buildPartsCost, buildLaborCost,
+  financeSummary, buildPartsCost, buildLaborCost, gameClockLabel,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -30,6 +30,7 @@ const dom = {
   hudReputation: $('hud-reputation'),
   hudCustomers: $('hud-customers'),
   hudDay: $('hud-day'),
+  btnTimeSpeed: $('btn-time-speed'),
   hudPower: $('hud-power'),
   hudPowerWrap: $('hud-power-wrap'),
   btnFloorMode: $('btn-floor-mode'),
@@ -94,7 +95,7 @@ let warnetOsTab = 'billing';
 let closeJobTimer = 0;
 let selectedStationId = null;
 let currentFloor = 1;
-let dayClock = 0;
+let timeSpeed = 1;
 let hudClock = 0;
 let saveClock = 0;
 let lastFrame = performance.now();
@@ -116,11 +117,66 @@ function toast(text, tone = '') {
   }, 3600);
 }
 
+function refreshTimeSpeedUi() {
+  if (!dom.btnTimeSpeed) return;
+  const paused = mode === 'workbench';
+  dom.btnTimeSpeed.textContent = paused ? '⏸' : `${timeSpeed}x`;
+  dom.btnTimeSpeed.classList.toggle('is-fast', !paused && timeSpeed > 1);
+  dom.btnTimeSpeed.disabled = paused;
+  dom.btnTimeSpeed.title = paused
+    ? 'Waktu berhenti selama di Meja Rakit.'
+    : timeSpeed === 1 ? 'Waktu 1x — klik untuk 2x.' : 'Waktu 2x — klik untuk 1x.';
+  dom.btnTimeSpeed.setAttribute('aria-label', paused ? 'Waktu dijeda di Meja Rakit' : `Kecepatan waktu ${timeSpeed}x`);
+  dom.btnTimeSpeed.setAttribute('aria-pressed', String(!paused && timeSpeed === 2));
+}
+
+function toggleTimeSpeed() {
+  if (mode === 'workbench') return;
+  timeSpeed = timeSpeed === 1 ? 2 : 1;
+  refreshTimeSpeedUi();
+  audio.play('click');
+}
+
+function showDayRecap(summary) {
+  if (!summary) return;
+  let stack = document.getElementById('day-recap-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'day-recap-stack';
+    stack.className = 'day-recap-stack';
+    stack.setAttribute('aria-live', 'polite');
+    document.body.appendChild(stack);
+  }
+  const other = Math.max(0, summary.expense - summary.electricity);
+  const card = document.createElement('section');
+  card.className = 'day-recap';
+  card.setAttribute('role', 'status');
+  const netTone = summary.net >= 0 ? 'in' : 'out';
+  card.innerHTML = `
+    <header class="day-recap-head">
+      <strong>📊 Laporan Tutup Hari</strong>
+      <button class="btn btn-icon day-recap-close" type="button" aria-label="Tutup laporan">✕</button>
+    </header>
+    <p class="day-recap-sub">Hari ${summary.day} • ${summary.dayName}</p>
+    <div class="day-recap-row"><span>Pemasukan</span><strong class="in">+${formatRupiah(summary.income)}</strong></div>
+    <div class="day-recap-row"><span>Listrik</span><strong class="out">-${formatRupiah(summary.electricity)}</strong></div>
+    <div class="day-recap-row"><span>Biaya lain</span><strong class="out">-${formatRupiah(other)}</strong></div>
+    <div class="day-recap-row day-recap-net"><span>Laba bersih</span><strong class="${netTone}">${summary.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(summary.net))}</strong></div>`;
+  const remove = () => {
+    card.classList.add('is-out');
+    window.setTimeout(() => card.remove(), 260);
+  };
+  card.querySelector('.day-recap-close')?.addEventListener('click', remove);
+  stack.appendChild(card);
+  while (stack.children.length > 2) stack.firstElementChild?.remove();
+  window.setTimeout(() => { if (card.isConnected) remove(); }, 16000);
+}
+
 function refreshHud() {
   if (dom.hudCash) dom.hudCash.textContent = formatRupiah(state.cash);
   if (dom.hudReputation) dom.hudReputation.textContent = state.reputation.toFixed(1);
   if (dom.hudCustomers) dom.hudCustomers.textContent = String(state.customersServed);
-  if (dom.hudDay) dom.hudDay.textContent = String(state.day);
+  if (dom.hudDay) dom.hudDay.textContent = gameClockLabel();
   const watts = currentWatts();
   if (dom.hudPower) dom.hudPower.textContent = `${watts}/${state.maxPowerWatts}W`;
   if (dom.hudPowerWrap) {
@@ -132,6 +188,7 @@ function refreshHud() {
   }
   refreshTournamentUi();
   refreshFloorSwitch();
+  refreshTimeSpeedUi();
 }
 
 function refreshSound() {
@@ -260,7 +317,7 @@ function renderWarnetOs(message = '') {
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-selected', String(active));
   });
-  if (dom.warnetOsClock) dom.warnetOsClock.textContent = `Hari ${state.day} · ${formatRupiah(state.cash)}`;
+  if (dom.warnetOsClock) dom.warnetOsClock.textContent = `${gameClockLabel()} · ${formatRupiah(state.cash)}`;
   if (dom.warnetOsNote) dom.warnetOsNote.textContent = message;
 
   if (warnetOsTab === 'billing') {
@@ -340,7 +397,7 @@ function renderWarnetOs(message = '') {
       </section>`;
     dom.warnetOsBody.innerHTML = `
       <section class="finance-summary">
-        ${summaryBlock(`📅 Hari ${summary.day}`, { income: summary.dayIncome, expense: summary.dayExpense, net: summary.dayNet })}
+        ${summaryBlock(`📅 ${summary.clockLabel}`, { income: summary.dayIncome, expense: summary.dayExpense, net: summary.dayNet })}
         ${summaryBlock('📊 Total Sesi', { income: summary.totalIncome, expense: summary.totalExpense, net: summary.totalNet })}
       </section>
       <section class="finance-bars">
@@ -358,7 +415,7 @@ function renderWarnetOs(message = '') {
         <div class="ledger-list">
           ${summary.ledger.length ? summary.ledger.map((entry) => {
             const positive = entry.amount > 0;
-            const time = new Date(entry.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            const time = entry.time || new Date(entry.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
             return `
               <article class="ledger-row">
                 <div class="ledger-main">
@@ -968,6 +1025,7 @@ function openWorkbench(job) {
   dom.btnOpenWorkbench.classList.add('is-active');
   dom.btnOpenWorkbench.disabled = true;
   dom.workbenchWrap.replaceChildren();
+  refreshTimeSpeedUi();
   document.querySelectorAll('.tool-btn').forEach((button) => button.classList.remove('is-active'));
 
   requestAnimationFrame(() => {
@@ -1036,6 +1094,7 @@ function closeWorkbench(silent = false) {
   dom.btnOpenWorkbench.disabled = false;
   dom.btnFloorMode.classList.add('is-active');
   lastFrame = performance.now();
+  refreshTimeSpeedUi();
   refreshHud();
   saveGame();
 }
@@ -1136,7 +1195,7 @@ function resetRuntime(message) {
   if (mode === 'workbench') closeWorkbench(true);
   selectedStationId = null;
   currentFloor = 1;
-  dayClock = 0;
+  timeSpeed = 1;
   powerGame.close();
   lanGame.close();
   closeModals();
@@ -1218,6 +1277,7 @@ dom.btnFloorMode?.addEventListener('click', () => {
 });
 
 dom.btnOpenWorkbench?.addEventListener('click', openJobs);
+dom.btnTimeSpeed?.addEventListener('click', toggleTimeSpeed);
 dom.btnShop?.addEventListener('click', openShop);
 dom.btnFurniture?.addEventListener('click', openFurniture);
 dom.btnManage?.addEventListener('click', openManage);
@@ -1452,15 +1512,13 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   if (started && mode === 'floor' && warnet) {
-    warnet.update(dt);
+    const speed = timeSpeed;
+    warnet.update(dt * speed);
     warnet.render(now);
-    dayClock += dt;
-    if (dayClock >= 150) {
-      dayClock = 0;
-      const report = nextDay();
-      toast(report.wages > 0
-        ? `☀️ Hari ${state.day} dimulai. Gaji karyawan -${formatRupiah(report.wages)}.`
-        : `☀️ Hari ${state.day} dimulai. Bonus operasional masuk!`, report.wages > 0 ? '' : 'cash');
+    const report = advanceGameClock(dt, speed);
+    if (report) {
+      showDayRecap(report.summary);
+      if (!dom.warnetOsModal.hidden) renderWarnetOs(`Hari ${state.day} dimulai.`);
       refreshHud();
       saveGame();
     }

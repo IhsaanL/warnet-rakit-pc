@@ -6,6 +6,12 @@ const GRAPHICS_LEVELS = ['low', 'medium', 'high'];
 const ROOM_UPGRADE_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs', 'snack', 'ups'];
 const DECOR_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'];
 
+export const WEEKDAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+export const DAY_START_MINUTES = 8 * 60;
+export const MINUTES_PER_DAY = 24 * 60;
+export const DAY_REAL_SECONDS = 150;
+const GAME_MINUTES_PER_SECOND = MINUTES_PER_DAY / DAY_REAL_SECONDS;
+
 /* One source of truth for the HUD, 2.5D canvas, and WebGL bench. */
 export const GRAPHICS = {
   low: { label: 'Low', dpr: 1, shadows: false, lightPools: false, traffic: 2, pedestrians: 2, particles: 0.3, aa: false, webglShadows: false },
@@ -425,6 +431,8 @@ export function defaultState() {
     cash: 15000000,
     reputation: 3,
     day: 1,
+    dayOfWeekIndex: 0,
+    gameTimeMinutes: DAY_START_MINUTES,
     customersServed: 0,
     totalEarned: 0,
     repairsDone: 0,
@@ -461,6 +469,7 @@ function normalizeLedger(raw) {
     .map((entry) => ({
       at: Number(entry.at) || Date.now(),
       day: Math.max(1, Math.round(Number(entry.day) || 1)),
+      time: typeof entry.time === 'string' ? entry.time.slice(0, 5) : null,
       category: entry.category.slice(0, 40),
       description: String(entry.description || entry.category).slice(0, 90),
       amount: Math.round(Number(entry.amount)),
@@ -530,6 +539,7 @@ export function recordTransaction(category, description, amount) {
   const entry = {
     at: Date.now(),
     day: state.day,
+    time: formatGameClock(),
     category: label,
     description: String(description || label).slice(0, 90),
     amount: value,
@@ -554,6 +564,10 @@ export function financeSummary() {
   const finance = state.finance;
   return {
     day: state.day,
+    dayOfWeekIndex: state.dayOfWeekIndex,
+    dayName: weekdayName(),
+    clock: formatGameClock(),
+    clockLabel: gameClockLabel(),
     dayIncome: finance.dayIncome,
     dayExpense: finance.dayExpense,
     dayNet: finance.dayIncome - finance.dayExpense,
@@ -597,6 +611,14 @@ function loadGame() {
     merged.tournament = { ...fresh.tournament };
     merged.alerts = Array.isArray(parsed.alerts) ? parsed.alerts.slice(0, 12) : [];
     merged.day = Math.max(1, Math.round(Number(parsed.day) || fresh.day));
+    const savedWeekday = Math.round(Number(parsed.dayOfWeekIndex));
+    merged.dayOfWeekIndex = Number.isFinite(savedWeekday) && savedWeekday >= 0 && savedWeekday <= 6
+      ? savedWeekday
+      : (merged.day - 1) % 7;
+    const savedMinutes = Number(parsed.gameTimeMinutes);
+    merged.gameTimeMinutes = Number.isFinite(savedMinutes) && savedMinutes >= 0 && savedMinutes < MINUTES_PER_DAY
+      ? Math.round(savedMinutes)
+      : DAY_START_MINUTES;
     merged.ledger = normalizeLedger(parsed.ledger);
     merged.finance = normalizeFinance(parsed.finance, merged.day, merged.ledger);
     const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
@@ -674,6 +696,47 @@ export function resetGame() {
 export function formatRupiah(value) {
   const rounded = Math.max(0, Math.round(value));
   return `Rp ${rounded.toLocaleString('id-ID')}`;
+}
+
+/* Calendar + clock helpers shared by the HUD, 2.5D lighting, and spawn pacing. */
+export function weekdayName(index = state.dayOfWeekIndex) {
+  return WEEKDAYS[Math.max(0, Math.min(6, Math.round(Number(index) || 0)))];
+}
+
+export function gameHour() {
+  const minutes = Number(state.gameTimeMinutes);
+  return Math.floor((Number.isFinite(minutes) ? Math.max(0, minutes) : DAY_START_MINUTES) / 60) % 24;
+}
+
+export function formatGameClock(minutes = state.gameTimeMinutes) {
+  const safe = Number.isFinite(Number(minutes)) ? Number(minutes) : DAY_START_MINUTES;
+  const total = Math.round(((safe % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY);
+  const hour = Math.floor(total / 60) % 24;
+  const minute = total % 60;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export function gameClockLabel() {
+  return `Hari ${Math.max(1, Math.round(Number(state.day) || 1))} • ${weekdayName()} • ${formatGameClock()}`;
+}
+
+/* Weekday routine vs. weekend nightlife: drives spawn rate, session length, and rowdy risk. */
+export function trafficFactor() {
+  const index = Math.round(Number(state.dayOfWeekIndex) || 0);
+  const hour = gameHour();
+  const late = hour >= 22 || hour < 6;
+  const fridayNight = index === 4 && hour >= 18;
+  const weekend = index >= 5 || fridayNight;
+  if (weekend) return late ? 1.5 : 1.28;
+  if (hour >= 15 && hour < 22) return 1.12;
+  if (late) return 0.55;
+  if (hour < 8) return 0.75;
+  return 1;
+}
+
+export function rowdyRisk() {
+  const traffic = trafficFactor();
+  return traffic >= 1.4 ? 1.35 : traffic >= 1.2 ? 1.18 : 1;
 }
 
 export function addCash(value, meta = null) {
@@ -820,7 +883,8 @@ export function makeCustomer() {
   const looks = makeCustomerLook(gender);
   const name = randPick(female ? FEMALE_NAMES : MALE_NAMES);
   const chairBonus = decorVisible('chairs') ? 22 : 0;
-  const duration = 75 + Math.floor(Math.random() * 85) + chairBonus;
+  const sessionBoost = trafficFactor() >= 1.3 ? 1.2 : 1;
+  const duration = Math.round((75 + Math.floor(Math.random() * 85) + chairBonus) * sessionBoost);
   return {
     name,
     ...looks,
@@ -1203,17 +1267,56 @@ export function settleCustomer(station, satisfaction) {
   return bonus;
 }
 
-export function nextDay() {
-  state.day += 1;
-  ensureFinanceDay();
+function completeDay() {
+  const summaryDay = state.day;
+  const summaryWeekday = state.dayOfWeekIndex;
   const bonus = state.reputation >= 4 ? 900 : 450;
-  addCash(bonus, { category: 'Pemasukan Lain', description: `Bonus reputasi hari ${state.day}` });
+  addCash(bonus, { category: 'Pemasukan Lain', description: `Bonus reputasi hari ${summaryDay}` });
   const wages = dailyWages();
-  if (wages > 0) addCash(-wages, { category: 'Pengeluaran Lain', description: `Gaji karyawan hari ${state.day}` });
+  if (wages > 0) addCash(-wages, { category: 'Pengeluaran Lain', description: `Gaji karyawan hari ${summaryDay}` });
   const power = dailyElectricityBill();
-  addCash(-power, { category: 'Tagihan Listrik', description: `Listrik hari ${state.day}` });
+  addCash(-power, { category: 'Tagihan Listrik', description: `Listrik hari ${summaryDay}` });
+  const snapshot = financeSummary();
+  const summary = {
+    day: summaryDay,
+    dayName: weekdayName(summaryWeekday),
+    income: snapshot.dayIncome,
+    expense: snapshot.dayExpense,
+    net: snapshot.dayNet,
+    electricity: power,
+    wages,
+    bonus,
+  };
+  state.day += 1;
+  state.dayOfWeekIndex = (summaryWeekday + 1) % 7;
+  ensureFinanceDay();
   saveGame();
-  return { bonus, wages, power };
+  return {
+    bonus,
+    wages,
+    power,
+    day: state.day,
+    dayName: weekdayName(),
+    summary,
+  };
+}
+
+/* Advance the in-game clock; returns a day-close report when crossing midnight. */
+export function advanceGameClock(dt, speed = 1) {
+  const step = Math.max(0, Number(dt) || 0) * Math.max(0, Number(speed) || 1) * GAME_MINUTES_PER_SECOND;
+  if (!step) return null;
+  state.gameTimeMinutes = (Number(state.gameTimeMinutes) || 0) + step;
+  let report = null;
+  while (state.gameTimeMinutes >= MINUTES_PER_DAY) {
+    state.gameTimeMinutes -= MINUTES_PER_DAY;
+    report = completeDay();
+  }
+  return report;
+}
+
+export function nextDay() {
+  state.gameTimeMinutes = 0;
+  return completeDay();
 }
 
 /* 60-second high-load esports event. Unlocks once the ruko has been expanded. */

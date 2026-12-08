@@ -5,6 +5,7 @@ import {
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
   tickTournament, GRAPHICS, getGraphicsQuality, logAlert, recordTransaction,
+  trafficFactor, rowdyRisk,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -52,6 +53,41 @@ const iso = (x, y, z = 0) => ({
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const rand = (min, max) => min + Math.random() * (max - min);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+/* Smooth 24-hour palette: bright day, golden sunset, cool night. */
+const LIGHT_KEYS = [
+  { h: 0, sky: [[11, 19, 42], [20, 30, 58], [31, 42, 70]], night: 0.82, warm: 0, lamp: 1 },
+  { h: 4.5, sky: [[24, 34, 64], [40, 48, 78], [64, 58, 82]], night: 0.68, warm: 0, lamp: 0.9 },
+  { h: 6, sky: [[94, 74, 92], [146, 104, 104], [206, 142, 106]], night: 0.38, warm: 0.2, lamp: 0.55 },
+  { h: 7, sky: [[255, 226, 178], [255, 218, 174], [255, 214, 170]], night: 0.06, warm: 0.12, lamp: 0.18 },
+  { h: 8, sky: [[255, 241, 207], [255, 230, 196], [251, 215, 177]], night: 0, warm: 0, lamp: 0 },
+  { h: 15.5, sky: [[255, 241, 207], [255, 230, 196], [251, 215, 177]], night: 0, warm: 0, lamp: 0 },
+  { h: 16.8, sky: [[255, 231, 185], [255, 201, 144], [255, 174, 113]], night: 0.03, warm: 0.22, lamp: 0.12 },
+  { h: 18, sky: [[240, 160, 122], [218, 132, 112], [168, 115, 112]], night: 0.25, warm: 0.32, lamp: 0.55 },
+  { h: 19.5, sky: [[58, 62, 102], [74, 72, 110], [112, 88, 110]], night: 0.5, warm: 0.1, lamp: 0.9 },
+  { h: 21, sky: [[11, 19, 42], [20, 30, 58], [31, 42, 70]], night: 0.8, warm: 0, lamp: 1 },
+  { h: 24, sky: [[11, 19, 42], [20, 30, 58], [31, 42, 70]], night: 0.82, warm: 0, lamp: 1 },
+];
+
+const mixRgb = (a, b, t) => a.map((value, index) => Math.round(value + (b[index] - value) * t));
+const cssRgb = (rgb) => `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+
+function sampleLight(minutes) {
+  const safe = ((Number(minutes) || 0) % 1440 + 1440) % 1440;
+  const hour = safe / 60;
+  let index = 0;
+  while (index < LIGHT_KEYS.length - 2 && hour >= LIGHT_KEYS[index + 1].h) index += 1;
+  const from = LIGHT_KEYS[index];
+  const to = LIGHT_KEYS[index + 1];
+  const raw = clamp((hour - from.h) / Math.max(0.001, to.h - from.h), 0, 1);
+  const t = raw * raw * (3 - 2 * raw);
+  return {
+    sky: from.sky.map((color, stop) => cssRgb(mixRgb(color, to.sky[stop], t))),
+    night: from.night + (to.night - from.night) * t,
+    warm: from.warm + (to.warm - from.warm) * t,
+    lamp: from.lamp + (to.lamp - from.lamp) * t,
+  };
+}
 
 function rr(ctx, x, y, w, h, radius) {
   const r = Math.min(radius, w / 2, h / 2);
@@ -374,7 +410,7 @@ export class Warnet2D {
         const base = BASE_PRICES[kind];
         const price = Math.max(250, Number(state.pricing?.[kind]) || base);
         const ratio = price / base;
-        const orderChance = clamp(1.35 - Math.max(0, ratio - 1) * 0.55, 0.15, 1.35);
+        const orderChance = clamp((1.35 - Math.max(0, ratio - 1) * 0.55) * clamp(trafficFactor(), 0.8, 1.25), 0.15, 1.5);
         if (Math.random() <= orderChance) {
           const patience = rand(24, 38) * clamp(1.25 - Math.max(0, ratio - 1) * 0.3, 0.45, 1.25);
           customer.order = {
@@ -468,7 +504,8 @@ export class Warnet2D {
       return;
     }
     const customers = active.filter((s) => s.customer).length;
-    const maxCrowd = 5 + (decorVisible('neon') ? 1 : 0);
+    const traffic = trafficFactor();
+    const maxCrowd = 5 + (decorVisible('neon') ? 1 : 0) + (traffic >= 1.25 ? 1 : 0);
     if (customers >= maxCrowd) {
       this.spawnTimer = rand(5, 8);
       return;
@@ -476,12 +513,12 @@ export class Warnet2D {
     const station = pick(empty);
     const customer = makeCustomer();
     customer.walk = 0;
-    customer.orderTimer = rand(9, 24) * (state.upgrades.snack ? 0.8 : 1);
+    customer.orderTimer = rand(9, 24) * (state.upgrades.snack ? 0.8 : 1) / clamp(traffic, 0.7, 1.3);
     seatCustomer(station, customer);
     this.addFeed(`${customer.name} masuk, duduk di ${station.name}`, 'good');
     const speedBoost = decorVisible('neon') ? 0.8 : 1;
     const demand = demandFactor();
-    this.spawnTimer = rand(10, 18) * speedBoost / clamp(state.reputation / 3, 0.7, 1.3) / demand;
+    this.spawnTimer = rand(10, 18) * speedBoost / clamp(state.reputation / 3, 0.7, 1.3) / demand / clamp(traffic, 0.55, 1.5);
   }
 
   updateChaos(dt) {
@@ -564,12 +601,12 @@ export class Warnet2D {
     // spawn a rowdy customer or a thief every so often
     this.troubleTimer -= dt;
     if (this.troubleTimer > 0) return;
-    this.troubleTimer = rand(26, 44);
+    this.troubleTimer = rand(26, 44) / clamp(trafficFactor(), 0.7, 1.3);
     const activeEvents = this.chaosEvents.filter((ev) => ev.type !== 'dash').length;
     if (activeEvents >= 2 || state.powerTripped) return;
     const seated = state.stations.filter((s) => stationIsActive(s) && s.customer?.walk >= 1 && (s.floor || 1) === this.floor);
     const hasRowdy = this.chaosEvents.some((ev) => ev.type === 'rowdy');
-    if (seated.length && !hasRowdy && Math.random() < 0.6) {
+    if (seated.length && !hasRowdy && Math.random() < clamp(0.6 * rowdyRisk(), 0, 0.92)) {
       const station = pick(seated);
       this.chaosEvents.push({
         type: 'rowdy', stationId: station.id, name: station.customer.name,
@@ -847,8 +884,16 @@ export class Warnet2D {
     this.pedestrians = this.pedestrians.filter((ped) => ped.x > 4.4 && ped.x < farX + 0.3);
   }
 
+  currentLighting() {
+    return this.currentLight || sampleLight(state.gameTimeMinutes);
+  }
+
+  lampLevel() {
+    return this.currentLighting().lamp;
+  }
+
   isEvening() {
-    return Math.sin(this.time * 0.022 + 1.2) > 0.45;
+    return this.lampLevel() > 0.45;
   }
 
   updateStaff(dt) {
@@ -1266,12 +1311,13 @@ export class Warnet2D {
     if (!ctx) return;
     this.hits = [];
     this.empty = !state.stations.some(stationIsActive);
+    this.currentLight = sampleLight(state.gameTimeMinutes);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const sky = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
-    sky.addColorStop(0, '#fff1cf');
-    sky.addColorStop(0.52, '#ffe6c4');
-    sky.addColorStop(1, '#fbd7b1');
+    sky.addColorStop(0, this.currentLight.sky[0]);
+    sky.addColorStop(0.52, this.currentLight.sky[1]);
+    sky.addColorStop(1, this.currentLight.sky[2]);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offsetX, dpr * offsetY);
@@ -1300,16 +1346,17 @@ export class Warnet2D {
 
   drawSceneBase(now) {
     const { ctx } = this;
+    const light = this.currentLighting();
     const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-    sky.addColorStop(0, '#fff1cf');
-    sky.addColorStop(0.52, '#ffe6c4');
-    sky.addColorStop(1, '#fbd7b1');
+    sky.addColorStop(0, light.sky[0]);
+    sky.addColorStop(0.52, light.sky[1]);
+    sky.addColorStop(1, light.sky[2]);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 
     ctx.save();
-    ctx.globalAlpha = 0.22;
-    ctx.fillStyle = '#fff8df';
+    ctx.globalAlpha = 0.22 * (1 - light.night * 0.8);
+    ctx.fillStyle = light.warm > 0.15 ? '#ffe2b8' : '#fff8df';
     for (let i = 0; i < 7; i += 1) {
       const x = 70 + i * 175;
       const sway = Math.sin(now * 0.00025 + i) * 12;
@@ -1626,7 +1673,8 @@ export class Warnet2D {
 
   drawOutdoorSign(base, now) {
     const { ctx } = this;
-    const glow = this.isEvening() || state.powerTripped;
+    const lamp = this.lampLevel();
+    const glow = lamp > 0.3 || state.powerTripped;
     this.shadowAt({ x: base.x, y: base.y + 3 }, 15, 5, 0.14);
     ctx.strokeStyle = '#b07c4c'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(base.x - 8, base.y + 4); ctx.lineTo(base.x - 6, base.y - 30); ctx.stroke();
@@ -1635,7 +1683,7 @@ export class Warnet2D {
     ctx.translate(base.x, base.y - 34);
     ctx.rotate(-0.02);
     ctx.shadowColor = glow ? 'rgba(255, 205, 120, .9)' : 'transparent';
-    ctx.shadowBlur = glow ? 16 : 0;
+    ctx.shadowBlur = glow ? 6 + lamp * 12 : 0;
     ctx.fillStyle = glow ? '#fff6cf' : '#fff8e6';
     ctx.strokeStyle = '#d1a16d'; ctx.lineWidth = 2;
     rr(ctx, -22, -12, 44, 24, 6); ctx.fill(); ctx.stroke();
@@ -1652,14 +1700,15 @@ export class Warnet2D {
 
   drawStreetLamp(base, now, index) {
     const { ctx } = this;
-    const glow = this.isEvening() || state.powerTripped;
+    const lampLevel = this.lampLevel();
+    const glow = lampLevel > 0.2 || state.powerTripped;
     const flicker = 0.85 + Math.sin(now * 0.004 + index * 1.7) * 0.12;
     this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.18);
     // warm pooled light on the pavement
     if (this.graphics?.lightPools) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = glow ? 0.5 * flicker : 0.16;
+      ctx.globalAlpha = (state.powerTripped ? 0.55 : 0.16 + lampLevel * 0.38) * flicker;
       const pool = ctx.createRadialGradient(base.x + 16, base.y - 2, 3, base.x + 16, base.y - 2, 70);
       pool.addColorStop(0, 'rgba(255, 240, 176, .8)');
       pool.addColorStop(1, 'rgba(255, 236, 160, 0)');
@@ -1676,7 +1725,7 @@ export class Warnet2D {
     ctx.strokeStyle = '#a08a66'; ctx.lineWidth = 2;
     rr(ctx, base.x + 8, base.y - 103, 20, 9, 4); ctx.fill(); ctx.stroke();
     ctx.save();
-    ctx.globalAlpha = glow ? 0.46 * flicker : 0.12;
+    ctx.globalAlpha = (state.powerTripped ? 0.5 : 0.12 + lampLevel * 0.36) * flicker;
     const halo = ctx.createRadialGradient(base.x + 18, base.y - 98, 2, base.x + 18, base.y - 98, 62);
     halo.addColorStop(0, '#fff6c8');
     halo.addColorStop(0.45, 'rgba(255, 238, 170, .55)');
@@ -1820,21 +1869,31 @@ export class Warnet2D {
   }
 
   drawNightOverlay(now) {
-    if (!this.isEvening()) return;
+    const light = this.currentLighting();
+    if (light.night < 0.01 && light.warm < 0.01) return;
     const { ctx } = this;
-    const dusk = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-    dusk.addColorStop(0, 'rgba(31, 48, 92, .38)');
-    dusk.addColorStop(0.55, 'rgba(56, 65, 108, .22)');
-    dusk.addColorStop(1, 'rgba(120, 86, 92, .14)');
-    ctx.fillStyle = dusk;
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    if (light.night > 0.01) {
+      const dusk = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+      dusk.addColorStop(0, `rgba(10, 18, 44, ${light.night * 0.58})`);
+      dusk.addColorStop(0.55, `rgba(18, 28, 62, ${light.night * 0.42})`);
+      dusk.addColorStop(1, `rgba(40, 36, 64, ${light.night * 0.3})`);
+      ctx.fillStyle = dusk;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
+    if (light.warm > 0.01) {
+      const glow = ctx.createLinearGradient(0, 0, 0, VIEW_H * 0.75);
+      glow.addColorStop(0, `rgba(255, 146, 74, ${light.warm * 0.2})`);
+      glow.addColorStop(1, 'rgba(255, 160, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    if (this.graphics.lightPools) {
+    if (this.graphics.lightPools && light.lamp > 0.05) {
       [5.55, 9.95, 13.55].forEach((x) => {
         const lamp = iso(x, -1.05, 0);
         const pool = ctx.createRadialGradient(lamp.x, lamp.y - 6, 3, lamp.x, lamp.y - 6, 78);
-        pool.addColorStop(0, 'rgba(255, 226, 150, .2)');
+        pool.addColorStop(0, `rgba(255, 226, 150, ${0.2 * light.lamp})`);
         pool.addColorStop(1, 'rgba(255, 220, 140, 0)');
         ctx.fillStyle = pool;
         ctx.beginPath(); ctx.ellipse(lamp.x, lamp.y - 6, 78, 32, 0, 0, Math.PI * 2); ctx.fill();
@@ -1847,8 +1906,9 @@ export class Warnet2D {
   drawExteriorGlow(now) {
     if (!this.graphics?.lightPools) return;
     const { ctx } = this;
-    const boost = this.isEvening() || state.powerTripped;
-    const alpha = boost ? 0.55 : 0.18;
+    const lamp = this.lampLevel();
+    const boost = lamp > 0.2 || state.powerTripped;
+    const alpha = state.powerTripped ? 0.55 : 0.18 + lamp * 0.42;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     this.vehicles.forEach((vehicle) => {
@@ -1877,7 +1937,7 @@ export class Warnet2D {
     [5.55, 9.95, 13.55].forEach((x) => {
       const head = iso(x, -1.05, 0);
       const halo = ctx.createRadialGradient(head.x + 18, head.y - 98, 2, head.x + 18, head.y - 98, 58);
-      halo.addColorStop(0, `rgba(255, 240, 168, ${boost ? 0.4 : 0.16})`);
+      halo.addColorStop(0, `rgba(255, 240, 168, ${0.16 + lamp * 0.3})`);
       halo.addColorStop(1, 'rgba(255, 235, 160, 0)');
       ctx.fillStyle = halo;
       ctx.beginPath(); ctx.arc(head.x + 18, head.y - 98, 58, 0, Math.PI * 2); ctx.fill();
@@ -2301,11 +2361,13 @@ export class Warnet2D {
         { x: 7.5, y: 5.6, phase: 2.7 },
       ]
       : [{ x: 5.4, y: 4.1, phase: 0, basic: true }];
+    const lampGlow = this.lampLevel();
     lamps.forEach((lamp) => {
       const floor = iso(lamp.x, lamp.y, 0);
       if (this.graphics?.lightPools) {
         const light = ctx.createRadialGradient(floor.x, floor.y, 4, floor.x, floor.y, 95);
-        light.addColorStop(0, lamp.basic ? 'rgba(255, 239, 174, .2)' : 'rgba(255, 239, 174, .3)');
+        const alpha = lamp.basic ? 0.16 + lampGlow * 0.18 : 0.22 + lampGlow * 0.22;
+        light.addColorStop(0, `rgba(255, 239, 174, ${alpha})`);
         light.addColorStop(1, 'rgba(255, 239, 174, 0)');
         ctx.fillStyle = light;
         ctx.beginPath();
