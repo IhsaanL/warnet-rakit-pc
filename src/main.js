@@ -60,6 +60,9 @@ const dom = {
   btnCallCustomer: $('btn-call-customer'),
   btnCleanAll: $('btn-clean-all'),
   btnCloseDay: $('btn-close-day'),
+  btnSaveExport: $('btn-save-export'),
+  btnSaveImport: $('btn-save-import'),
+  saveImportFile: $('save-import-file'),
   jobsModal: $('jobs-modal'),
   jobsRepairList: $('jobs-repair-list'),
   jobsBuildList: $('jobs-build-list'),
@@ -161,6 +164,8 @@ function showDayRecap(summary) {
   card.className = 'day-recap';
   card.setAttribute('role', 'status');
   const netTone = summary.net >= 0 ? 'in' : 'out';
+  const prev = (state.dayReports || []).find((report) => report.day === summary.day - 1);
+  const delta = prev ? summary.net - prev.net : null;
   card.innerHTML = `
     <header class="day-recap-head">
       <strong>📊 Laporan Tutup Hari</strong>
@@ -171,6 +176,8 @@ function showDayRecap(summary) {
     <div class="day-recap-row"><span>Listrik</span><strong class="out">-${formatRupiah(summary.electricity)}</strong></div>
     <div class="day-recap-row"><span>Biaya lain</span><strong class="out">-${formatRupiah(other)}</strong></div>
     <div class="day-recap-row day-recap-net"><span>Laba bersih</span><strong class="${netTone}">${summary.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(summary.net))}</strong></div>
+    ${delta === null ? '' : `
+    <div class="day-recap-row day-recap-delta"><span>vs hari lalu</span><strong class="${delta >= 0 ? 'in' : 'out'}">${delta >= 0 ? '▲' : '▼'} ${formatRupiah(Math.abs(delta))}</strong></div>`}
     <p class="day-recap-foot">Tersimpan di WarnetOS · Keuangan.</p>`;
   const remove = () => {
     card.classList.add('is-out');
@@ -442,6 +449,12 @@ function renderWarnetOs(message = '') {
     const income = Object.entries(summary.incomeByCategory);
     const expense = Object.entries(summary.expenseByCategory);
     const reports = summary.dayReports || [];
+    const week = reports.reduce((acc, report) => ({
+      income: acc.income + report.income,
+      expense: acc.expense + report.expense,
+      net: acc.net + report.net,
+      best: !acc.best || report.net > acc.best.net ? report : acc.best,
+    }), { income: 0, expense: 0, net: 0, best: null });
     const maxValue = Math.max(1, ...income.map(([, value]) => value), ...expense.map(([, value]) => value));
     const barRow = ([label, value], tone) => `
       <div class="finance-bar-row">
@@ -480,6 +493,13 @@ function renderWarnetOs(message = '') {
       </section>
       <section class="finance-history">
         <h3>📆 Laporan 7 Hari</h3>
+        ${reports.length ? `
+        <div class="day-report-week">
+          <div><span>Total masuk</span><strong class="in">+${formatRupiah(week.income)}</strong></div>
+          <div><span>Total keluar</span><strong class="out">-${formatRupiah(week.expense)}</strong></div>
+          <div><span>Net ${reports.length} hari</span><strong class="${week.net >= 0 ? 'in' : 'out'}">${week.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(week.net))}</strong></div>
+          <small>🏅 Terbaik: Hari ${week.best.day} • ${week.best.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(week.best.net))}</small>
+        </div>` : ''}
         <div class="day-report-list">
           ${reports.length ? reports.map((report) => {
             const positive = report.net >= 0;
@@ -1511,6 +1531,40 @@ dom.staffModal?.addEventListener('click', (event) => {
 
 dom.helpModal?.addEventListener('click', (event) => {
   if (event.target === dom.helpModal) dom.helpModal.hidden = true;
+});
+
+dom.btnSaveExport?.addEventListener('click', () => {
+  const raw = localStorage.getItem('warnet_sim_save_v3');
+  if (!raw) {
+    toast('Belum ada save untuk dibackup.', 'bad');
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `warnet-hari-${state.day}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('💾 Backup save diunduh.', 'good');
+});
+
+dom.btnSaveImport?.addEventListener('click', () => dom.saveImportFile?.click());
+
+dom.saveImportFile?.addEventListener('change', async () => {
+  const file = dom.saveImportFile.files?.[0];
+  dom.saveImportFile.value = '';
+  if (!file) return;
+  try {
+    const save = JSON.parse(await file.text());
+    if (!save || typeof save !== 'object' || save.version !== 3 || !Array.isArray(save.stations) || typeof save.cash !== 'number' || !Number.isFinite(Number(save.day))) {
+      throw new Error('format');
+    }
+    if (!window.confirm('Muat backup? Progres warnet saat ini akan diganti.')) return;
+    localStorage.setItem('warnet_sim_save_v3', JSON.stringify(save));
+    window.location.reload();
+  } catch {
+    toast('File backup tidak valid.', 'bad');
+  }
 });
 
 $('btn-reset')?.addEventListener('click', () => {
