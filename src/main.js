@@ -3,13 +3,14 @@ import {
   state, saveGame, resetGame, formatRupiah, addCash, spendCash, hourlyRate,
   repairStation, upgradeCondition, installCustomRig, installCaseFan,
   buyShopItem, ensureBuildOrders, completeBuildOrder, acceptBuildOrder,
-  cancelActiveOrder, advanceGameClock, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
+  cancelActiveOrder, advanceGameClock, nextDay, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
   setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
   GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
   TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
-  financeSummary, buildPartsCost, buildLaborCost, gameClockLabel,
+  financeSummary, buildPartsCost, buildLaborCost, gameClockLabel, formatGameClock,
+  weekdayName, trafficInfo, timeOfDay, projectedDailyCost,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -29,7 +30,13 @@ const dom = {
   hudCash: $('hud-cash'),
   hudReputation: $('hud-reputation'),
   hudCustomers: $('hud-customers'),
+  hudClockWrap: $('hud-clock-wrap'),
+  hudClockIcon: $('hud-clock-icon'),
   hudDay: $('hud-day'),
+  hudDate: $('hud-date'),
+  hudTime: $('hud-time'),
+  hudRhythm: $('hud-rhythm'),
+  timeChip: $('time-chip'),
   btnTimeSpeed: $('btn-time-speed'),
   hudPower: $('hud-power'),
   hudPowerWrap: $('hud-power-wrap'),
@@ -52,6 +59,7 @@ const dom = {
   btnHelp: $('btn-help'),
   btnCallCustomer: $('btn-call-customer'),
   btnCleanAll: $('btn-clean-all'),
+  btnCloseDay: $('btn-close-day'),
   jobsModal: $('jobs-modal'),
   jobsRepairList: $('jobs-repair-list'),
   jobsBuildList: $('jobs-build-list'),
@@ -96,6 +104,7 @@ let closeJobTimer = 0;
 let selectedStationId = null;
 let currentFloor = 1;
 let timeSpeed = 1;
+let lastCostWarnDay = 0;
 let hudClock = 0;
 let saveClock = 0;
 let lastFrame = performance.now();
@@ -125,7 +134,7 @@ function refreshTimeSpeedUi() {
   dom.btnTimeSpeed.disabled = paused;
   dom.btnTimeSpeed.title = paused
     ? 'Waktu berhenti selama di Meja Rakit.'
-    : timeSpeed === 1 ? 'Waktu 1x — klik untuk 2x.' : 'Waktu 2x — klik untuk 1x.';
+    : timeSpeed === 1 ? 'Waktu 1x — klik atau tekan T untuk 2x.' : 'Waktu 2x — klik atau tekan T untuk 1x.';
   dom.btnTimeSpeed.setAttribute('aria-label', paused ? 'Waktu dijeda di Meja Rakit' : `Kecepatan waktu ${timeSpeed}x`);
   dom.btnTimeSpeed.setAttribute('aria-pressed', String(!paused && timeSpeed === 2));
 }
@@ -161,7 +170,8 @@ function showDayRecap(summary) {
     <div class="day-recap-row"><span>Pemasukan</span><strong class="in">+${formatRupiah(summary.income)}</strong></div>
     <div class="day-recap-row"><span>Listrik</span><strong class="out">-${formatRupiah(summary.electricity)}</strong></div>
     <div class="day-recap-row"><span>Biaya lain</span><strong class="out">-${formatRupiah(other)}</strong></div>
-    <div class="day-recap-row day-recap-net"><span>Laba bersih</span><strong class="${netTone}">${summary.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(summary.net))}</strong></div>`;
+    <div class="day-recap-row day-recap-net"><span>Laba bersih</span><strong class="${netTone}">${summary.net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(summary.net))}</strong></div>
+    <p class="day-recap-foot">Tersimpan di WarnetOS · Keuangan.</p>`;
   const remove = () => {
     card.classList.add('is-out');
     window.setTimeout(() => card.remove(), 260);
@@ -172,11 +182,62 @@ function showDayRecap(summary) {
   window.setTimeout(() => { if (card.isConnected) remove(); }, 16000);
 }
 
+function maybeWarnClosing() {
+  if (!started || mode !== 'floor') return;
+  if (state.gameTimeMinutes < 23 * 60 + 45 || lastCostWarnDay === state.day) return;
+  lastCostWarnDay = state.day;
+  toast(`⏰ 15 menit lagi tutup hari. Perkiraan listrik + gaji ${formatRupiah(projectedDailyCost())}.`, 'cash');
+}
+
+function closeShopEarly() {
+  if (mode === 'workbench') {
+    toast('Keluar dari Meja Rakit dulu untuk menutup warung.', 'bad');
+    return;
+  }
+  if (!started) return;
+  if (state.stations.some((station) => stationIsActive(station) && station.customer)) {
+    toast('🧑‍🤝‍🧑 Masih ada pelanggan bermain. Tutup warung setelah sesi selesai.', 'bad');
+    audio.play('error');
+    return;
+  }
+  const report = nextDay();
+  lastCostWarnDay = state.day;
+  showDayRecap(report.summary);
+  if (!dom.warnetOsModal.hidden) renderWarnetOs(`Hari ${state.day} dimulai.`);
+  refreshHud();
+  saveGame();
+  audio.play('bell');
+  toast(`🌙 Warung ditutup. Hari ${report.day} • ${report.dayName} dimulai.`, '');
+}
+
 function refreshHud() {
   if (dom.hudCash) dom.hudCash.textContent = formatRupiah(state.cash);
   if (dom.hudReputation) dom.hudReputation.textContent = state.reputation.toFixed(1);
   if (dom.hudCustomers) dom.hudCustomers.textContent = String(state.customersServed);
-  if (dom.hudDay) dom.hudDay.textContent = gameClockLabel();
+  const compactClock = window.matchMedia('(max-width: 700px)').matches;
+  if (dom.hudDate) {
+    dom.hudDate.textContent = compactClock
+      ? `H${state.day} • ${weekdayName().slice(0, 3)}`
+      : `Hari ${state.day} • ${weekdayName()}`;
+  }
+  if (dom.hudTime) dom.hudTime.textContent = formatGameClock();
+  const phase = timeOfDay();
+  const rhythm = trafficInfo();
+  if (dom.hudClockIcon) dom.hudClockIcon.textContent = phase.icon;
+  if (dom.hudRhythm) {
+    dom.hudRhythm.textContent = rhythm.label;
+    dom.hudRhythm.className = `rhythm-pill is-${rhythm.tone}`;
+    dom.hudRhythm.title = `Permintaan pelanggan: ${rhythm.label}.`;
+  }
+  if (dom.hudClockWrap) {
+    dom.hudClockWrap.classList.toggle('is-night', phase.label === 'Malam');
+    dom.hudClockWrap.classList.toggle('is-dusk', phase.label === 'Sore');
+    dom.hudClockWrap.title = `${gameClockLabel()} · ${phase.label} · ${rhythm.label}. Estimasi listrik + gaji tutup hari ${formatRupiah(projectedDailyCost())}.`;
+  }
+  if (dom.timeChip) {
+    dom.timeChip.textContent = `${phase.icon} ${phase.label} · ${rhythm.label}`;
+    dom.timeChip.className = `time-chip is-${rhythm.tone}`;
+  }
   const watts = currentWatts();
   if (dom.hudPower) dom.hudPower.textContent = `${watts}/${state.maxPowerWatts}W`;
   if (dom.hudPowerWrap) {
@@ -377,8 +438,10 @@ function renderWarnetOs(message = '') {
 
   if (warnetOsTab === 'keuangan') {
     const summary = financeSummary();
+    const forecast = projectedDailyCost();
     const income = Object.entries(summary.incomeByCategory);
     const expense = Object.entries(summary.expenseByCategory);
+    const reports = summary.dayReports || [];
     const maxValue = Math.max(1, ...income.map(([, value]) => value), ...expense.map(([, value]) => value));
     const barRow = ([label, value], tone) => `
       <div class="finance-bar-row">
@@ -400,6 +463,11 @@ function renderWarnetOs(message = '') {
         ${summaryBlock(`📅 ${summary.clockLabel}`, { income: summary.dayIncome, expense: summary.dayExpense, net: summary.dayNet })}
         ${summaryBlock('📊 Total Sesi', { income: summary.totalIncome, expense: summary.totalExpense, net: summary.totalNet })}
       </section>
+      <section class="finance-forecast">
+        <span>⏰ Estimasi tutup hari</span>
+        <small>Listrik + gaji karyawan</small>
+        <strong class="out">-${formatRupiah(forecast)}</strong>
+      </section>
       <section class="finance-bars">
         <div class="finance-bar-col">
           <h3>📈 Sumber Pemasukan</h3>
@@ -408,6 +476,22 @@ function renderWarnetOs(message = '') {
         <div class="finance-bar-col">
           <h3>📉 Pengeluaran</h3>
           ${expense.map((entry) => barRow(entry, 'out')).join('')}
+        </div>
+      </section>
+      <section class="finance-history">
+        <h3>📆 Laporan 7 Hari</h3>
+        <div class="day-report-list">
+          ${reports.length ? reports.map((report) => {
+            const positive = report.net >= 0;
+            return `
+              <article class="day-report-row" title="Listrik ${formatRupiah(report.electricity)} · Gaji ${formatRupiah(report.wages)}">
+                <div class="day-report-main">
+                  <strong>Hari ${report.day} • ${report.dayName}</strong>
+                  <span>Masuk +${formatRupiah(report.income)} · Keluar -${formatRupiah(report.expense)}</span>
+                </div>
+                <strong class="day-report-net ${positive ? 'in' : 'out'}">${positive ? '+' : '-'}${formatRupiah(Math.abs(report.net))}</strong>
+              </article>`;
+          }).join('') : '<p class="job-empty">Belum ada laporan. Tutup hari pertama untuk mulai mencatat.</p>'}
         </div>
       </section>
       <section class="finance-history">
@@ -1196,6 +1280,7 @@ function resetRuntime(message) {
   selectedStationId = null;
   currentFloor = 1;
   timeSpeed = 1;
+  lastCostWarnDay = 0;
   powerGame.close();
   lanGame.close();
   closeModals();
@@ -1245,12 +1330,13 @@ function enterGame(reset) {
     toast('🏚️ Ruko kosong siap. Mulai dari Rp 15.000.000!', 'cash');
   } else {
     resetRuntime('');
-    toast(`💾 Save dimuat. Hari ${state.day}, ${formatRupiah(state.cash)}.`, 'cash');
+    toast(`💾 Save dimuat. ${gameClockLabel()} · ${formatRupiah(state.cash)}.`, 'cash');
   }
   started = true;
   lastFrame = performance.now();
   hideTitle();
   audio.play('bell');
+  maybeWarnClosing();
 }
 
 /* ---------------- hide UI ---------------- */
@@ -1295,9 +1381,11 @@ dom.btnSound?.addEventListener('click', () => {
 });
 dom.btnCallCustomer?.addEventListener('click', callCustomer);
 dom.btnCleanAll?.addEventListener('click', cleanLight);
+dom.btnCloseDay?.addEventListener('click', closeShopEarly);
 dom.btnNewGame?.addEventListener('click', () => enterGame(true));
 dom.btnContinue?.addEventListener('click', () => enterGame(false));
 dom.btnHideUi?.addEventListener('click', toggleUi);
+window.addEventListener('resize', () => { refreshHud(); refreshTimeSpeedUi(); });
 
 $('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden = true; });
 $('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });
@@ -1449,18 +1537,23 @@ dom.btnBenchmark?.addEventListener('click', () => workbench?.runBenchmark());
 dom.btnExit?.addEventListener('click', () => closeWorkbench());
 
 window.addEventListener('keydown', (event) => {
+  const typing = event.target?.tagName === 'INPUT' || event.target?.tagName === 'TEXTAREA' || event.target?.isContentEditable;
+  if (!started || typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
+    .some((modal) => modal && !modal.hidden);
   if (event.key === 'h' || event.key === 'H') {
-    if (!started || event.ctrlKey || event.metaKey || event.altKey) return;
-    const tag = event.target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return;
-    const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
-      .some((modal) => modal && !modal.hidden);
     if (modalOpen) return;
     event.preventDefault();
     toggleUi();
     return;
   }
-  if (event.key !== 'Escape' || !started) return;
+  if (event.key === 't' || event.key === 'T') {
+    if (modalOpen || mode !== 'floor') return;
+    event.preventDefault();
+    toggleTimeSpeed();
+    return;
+  }
+  if (event.key !== 'Escape') return;
   if (powerGame.isOpen()) { powerGame.close(true); return; }
   if (lanGame.isOpen()) { lanGame.close(true); return; }
   if (!dom.jobsModal.hidden) { dom.jobsModal.hidden = true; return; }
@@ -1517,11 +1610,13 @@ function frame(now) {
     warnet.render(now);
     const report = advanceGameClock(dt, speed);
     if (report) {
+      lastCostWarnDay = state.day;
       showDayRecap(report.summary);
       if (!dom.warnetOsModal.hidden) renderWarnetOs(`Hari ${state.day} dimulai.`);
       refreshHud();
       saveGame();
     }
+    maybeWarnClosing();
   }
   if (started) {
     hudClock += dt;

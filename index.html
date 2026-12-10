@@ -74,10 +74,11 @@
         <span class="stat-label">Pelanggan</span>
         <strong id="hud-customers" class="stat-value">0</strong>
       </div>
-      <div class="stat stat-clock" title="Hari, hari, dan jam in-game">
-        <span class="stat-ico" aria-hidden="true">☀️</span>
-        <strong id="hud-day" class="stat-value">Hari 1 • Senin • 08:00</strong>
-        <button id="btn-time-speed" class="time-speed" type="button" aria-label="Kecepatan waktu 1x" title="Waktu 1x — klik untuk 2x.">1x</button>
+      <div class="stat stat-clock" id="hud-clock-wrap" title="Hari, hari, dan jam in-game">
+        <span id="hud-clock-icon" class="stat-ico" aria-hidden="true">☀️</span>
+        <strong id="hud-day" class="stat-value clock-label"><span id="hud-date">Hari 1 • Senin</span><span id="hud-time">08:00</span></strong>
+        <span id="hud-rhythm" class="rhythm-pill is-normal" aria-hidden="true">Lancar</span>
+        <button id="btn-time-speed" class="time-speed" type="button" aria-label="Kecepatan waktu 1x" title="Waktu 1x — klik atau tekan T untuk 2x.">1x</button>
       </div>
       <div class="stat stat-power" id="hud-power-wrap" title="Beban listrik / kapasitas PLN">
         <span class="stat-ico" aria-hidden="true">⚡</span>
@@ -107,6 +108,7 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="floor-status-text">Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.</span>
         </div>
+        <div id="time-chip" class="time-chip is-normal" aria-live="polite">☀️ Siang · Lancar</div>
         <div id="floor-switch" class="floor-switch" role="group" aria-label="Pilih lantai" hidden>
           <button id="btn-floor-1" class="btn btn-chip is-active" type="button">Lantai 1</button>
           <button id="btn-floor-2" class="btn btn-chip" type="button">Lantai 2</button>
@@ -120,6 +122,7 @@
           <button id="btn-call-customer" class="btn btn-wood" type="button">📣 Tarik Pelanggan</button>
           <button id="btn-clean-all" class="btn btn-mint" type="button">🧹 Bersihkan Ringan</button>
           <button id="btn-tournament" class="btn btn-orange" type="button">🏆 Turnamen</button>
+          <button id="btn-close-day" class="btn btn-soft" type="button" title="Lewati sisa hari dan langsung tutup warung">🌙 Tutup Warung</button>
         </div>
       </div>
 
@@ -375,6 +378,7 @@
         <article><h3>🏆 Turnamen</h3><p>Setelah ruko diekspansi, tombol Turnamen aktif. Selama 60 detik semua bilik dibebani tinggi: pantau daya listrik dan servis PC yang rusak. Jika listrik tidak padam dan semua PC bertahan, hadiah kas besar dan reputasi menanti.</p></article>
         <article><h3>🎛️ Grafik &amp; Suhu</h3><p>Tombol Grafik mengganti Low / Med / High: kualitas bayangan, lalu lintas, dan partikel 3D ikut menyesuaikan. PC aktif memanaskan ruangan; pasang AC dan fan agar pelanggan tetap betah. Suhu tampil di status lantai.</p></article>
         <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
+        <article><h3>🕒 Waktu &amp; Hari</h3><p>Jam berjalan otomatis dari 08:00 sampai tengah malam. Tekan tombol 1x/2x atau tombol T untuk mempercepat; waktu berhenti saat kamu di Meja Rakit. Hari kerja ramai sore, akhir pekan ramai sampai malam. Saat 23:45 muncul peringatan biaya; pukul 00:00 listrik dan gaji dipotong lalu laporan harian muncul. Tombol Tutup Warung mempercepat ke tengah malam, tapi tidak bisa dipakai saat masih ada pelanggan.</p></article>
         <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>
       <button id="btn-reset" class="btn btn-danger" type="button">Mulai Ulang Warnet</button>

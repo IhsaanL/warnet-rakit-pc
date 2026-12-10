@@ -53,6 +53,7 @@ export const BASE_PRICES = {
 export const LEDGER_INCOME_CATEGORIES = ['Billing Sewa PC', 'Jasa Servis PC', 'Denda Pelanggan'];
 export const LEDGER_EXPENSE_CATEGORIES = ['Tagihan Listrik', 'Belanja Sparepart', 'Kerugian Maling/Kabur'];
 export const LEDGER_LIMIT = 50;
+const DAY_REPORT_LIMIT = 7;
 
 function zeroCategories(categories) {
   return Object.fromEntries(categories.map((category) => [category, 0]));
@@ -455,6 +456,7 @@ export function defaultState() {
     tournament: { active: false, remaining: 0, startedAt: 0, lastResult: null },
     alerts: [],
     ledger: [],
+    dayReports: [],
     finance: createFinance(1),
     buildOrders: BUILD_TEMPLATES.slice(0, 3).map((order) => ({ ...order, payout: buildPayoutFor(order) })),
     activeOrderId: null,
@@ -476,6 +478,32 @@ function normalizeLedger(raw) {
     }))
     .sort((a, b) => b.at - a.at)
     .slice(0, LEDGER_LIMIT);
+}
+
+function normalizeDayReports(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry) => entry && typeof entry === 'object' && Number.isFinite(Number(entry.day)))
+    .map((entry) => {
+      const day = Math.max(1, Math.round(Number(entry.day) || 1));
+      const income = Math.max(0, Math.round(Number(entry.income) || 0));
+      const expense = Math.max(0, Math.round(Number(entry.expense) || 0));
+      const net = Number.isFinite(Number(entry.net)) ? Math.round(Number(entry.net)) : income - expense;
+      return {
+        at: Number(entry.at) || Date.now(),
+        day,
+        dayName: typeof entry.dayName === 'string' && entry.dayName.trim()
+          ? entry.dayName.trim().slice(0, 12)
+          : WEEKDAYS[(day - 1) % 7],
+        income,
+        expense,
+        net,
+        electricity: Math.max(0, Math.round(Number(entry.electricity) || 0)),
+        wages: Math.max(0, Math.round(Number(entry.wages) || 0)),
+        bonus: Math.max(0, Math.round(Number(entry.bonus) || 0)),
+      };
+    })
+    .slice(0, DAY_REPORT_LIMIT);
 }
 
 function normalizeFinance(raw, day, ledger) {
@@ -576,6 +604,7 @@ export function financeSummary() {
     totalNet: finance.totalIncome - finance.totalExpense,
     incomeByCategory: { ...finance.incomeByCategory },
     expenseByCategory: { ...finance.expenseByCategory },
+    dayReports: (state.dayReports || []).map((report) => ({ ...report })),
     ledger: state.ledger.slice(0, LEDGER_LIMIT),
   };
 }
@@ -620,6 +649,7 @@ function loadGame() {
       ? Math.round(savedMinutes)
       : DAY_START_MINUTES;
     merged.ledger = normalizeLedger(parsed.ledger);
+    merged.dayReports = normalizeDayReports(parsed.dayReports);
     merged.finance = normalizeFinance(parsed.finance, merged.day, merged.ledger);
     const validWatts = POWER_STEPS.some((step) => step.watts === Number(parsed.maxPowerWatts));
     merged.maxPowerWatts = validWatts ? Number(parsed.maxPowerWatts) : POWER_BASE_WATTS;
@@ -721,22 +751,70 @@ export function gameClockLabel() {
 }
 
 /* Weekday routine vs. weekend nightlife: drives spawn rate, session length, and rowdy risk. */
+const TRAFFIC_KEYS = [
+  { h: 0, base: 0.6, weekend: 1.42 },
+  { h: 5, base: 0.55, weekend: 1.32 },
+  { h: 7.5, base: 0.85, weekend: 1.22 },
+  { h: 10, base: 1, weekend: 1.26 },
+  { h: 15, base: 1.08, weekend: 1.3 },
+  { h: 19, base: 1.12, weekend: 1.36 },
+  { h: 22, base: 0.85, weekend: 1.5 },
+  { h: 24, base: 0.6, weekend: 1.42 },
+];
+
+const smoothstep = (t) => t * t * (3 - 2 * t);
+
+function sampleTraffic(hour) {
+  let index = 0;
+  while (index < TRAFFIC_KEYS.length - 2 && hour >= TRAFFIC_KEYS[index + 1].h) index += 1;
+  const from = TRAFFIC_KEYS[index];
+  const to = TRAFFIC_KEYS[index + 1];
+  const raw = clampNumber((hour - from.h) / Math.max(0.001, to.h - from.h), 0, 1);
+  const t = smoothstep(raw);
+  return {
+    base: from.base + (to.base - from.base) * t,
+    weekend: from.weekend + (to.weekend - from.weekend) * t,
+  };
+}
+
+/* Friday night ramps into weekend pacing instead of snapping at 18:00. */
+function weekendness(index, hour) {
+  if (index >= 5) return 1;
+  if (index === 4) return smoothstep(clampNumber((hour - 16) / 4, 0, 1));
+  return 0;
+}
+
 export function trafficFactor() {
   const index = Math.round(Number(state.dayOfWeekIndex) || 0);
-  const hour = gameHour();
-  const late = hour >= 22 || hour < 6;
-  const fridayNight = index === 4 && hour >= 18;
-  const weekend = index >= 5 || fridayNight;
-  if (weekend) return late ? 1.5 : 1.28;
-  if (hour >= 15 && hour < 22) return 1.12;
-  if (late) return 0.55;
-  if (hour < 8) return 0.75;
-  return 1;
+  const hour = Math.min(24, (Number(state.gameTimeMinutes) || 0) / 60);
+  const sample = sampleTraffic(hour);
+  const mix = weekendness(index, hour);
+  return Math.round((sample.base + (sample.weekend - sample.base) * mix) * 100) / 100;
 }
 
 export function rowdyRisk() {
-  const traffic = trafficFactor();
-  return traffic >= 1.4 ? 1.35 : traffic >= 1.2 ? 1.18 : 1;
+  return Math.round((1 + Math.max(0, trafficFactor() - 1) * 0.55) * 100) / 100;
+}
+
+export function trafficInfo() {
+  const factor = trafficFactor();
+  if (factor < 0.75) return { label: 'Sepi', tone: 'quiet' };
+  if (factor < 1.1) return { label: 'Lancar', tone: 'normal' };
+  if (factor < 1.3) return { label: 'Ramai', tone: 'busy' };
+  return { label: 'Padat', tone: 'peak' };
+}
+
+export function timeOfDay() {
+  const hour = gameHour();
+  if (hour >= 4 && hour < 10) return { label: 'Pagi', icon: '🌅' };
+  if (hour >= 10 && hour < 16) return { label: 'Siang', icon: '☀️' };
+  if (hour >= 16 && hour < 19) return { label: 'Sore', icon: '🌇' };
+  return { label: 'Malam', icon: '🌙' };
+}
+
+/* Cost preview for the 23:45 heads-up and the day-close recap. */
+export function projectedDailyCost() {
+  return dailyElectricityBill() + dailyWages();
 }
 
 export function addCash(value, meta = null) {
@@ -1286,7 +1364,12 @@ function completeDay() {
     electricity: power,
     wages,
     bonus,
+    at: Date.now(),
   };
+  state.dayReports = [
+    { ...summary },
+    ...(Array.isArray(state.dayReports) ? state.dayReports : []),
+  ].slice(0, DAY_REPORT_LIMIT);
   state.day += 1;
   state.dayOfWeekIndex = (summaryWeekday + 1) % 7;
   ensureFinanceDay();
