@@ -1304,8 +1304,7 @@ export class Warnet2D {
   }
 
   /* ---------------- rendering: scene shell ---------------- */
-  render(now = performance.now()) {
-    const { ctx } = this;
+  render(now = performance.now()) {    const { ctx } = this;
     const { dpr } = this.view;
     const { scale, x: offsetX, y: offsetY } = this.screenTransform();
     if (!ctx) return;
@@ -1366,6 +1365,9 @@ export class Warnet2D {
     }
     ctx.restore();
 
+    this.drawNightSky(light, now);
+    this.drawGroundBand(light);
+
     if (this.floor === 2) {
       ctx.save();
       ctx.fillStyle = 'rgba(116, 88, 190, .14)';
@@ -1384,10 +1386,89 @@ export class Warnet2D {
       ctx.restore();
     }
   }
+
+  drawNightSky(light, now) {
+    const alpha = clamp((light.night - 0.28) / 0.5, 0, 1);
+    if (alpha < 0.01) return;
+    const { ctx } = this;
+    ctx.save();
+    const moonX = 1182; const moonY = 86;
+    const halo = ctx.createRadialGradient(moonX, moonY, 10, moonX, moonY, 86);
+    halo.addColorStop(0, `rgba(255, 248, 214, ${0.38 * alpha})`);
+    halo.addColorStop(1, 'rgba(255, 244, 200, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(moonX, moonY, 86, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#fff6d9';
+    ctx.beginPath(); ctx.arc(moonX, moonY, 21, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(232, 220, 176, .5)';
+    ctx.beginPath(); ctx.arc(moonX + 9, moonY - 7, 17, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 44; i += 1) {
+      const x = 26 + ((i * 157) % (VIEW_W - 52));
+      const y = 14 + ((i * i * 41) % 168);
+      const twinkle = 0.35 + 0.5 * Math.abs(Math.sin(now * 0.0009 + i * 1.9));
+      ctx.globalAlpha = alpha * twinkle;
+      ctx.fillStyle = i % 8 === 0 ? '#ffe9b0' : '#e6eeff';
+      const size = i % 7 === 0 ? 2.4 : 1.5;
+      ctx.fillRect(x, y, size, size);
+    }
+    ctx.restore();
+  }
+
+  /* Wide ground apron so the shophouse sits in a neighbourhood, not a void. */
+  drawGroundBand(light) {
+    const { ctx } = this;
+    const horizon = 204;
+    const grad = ctx.createLinearGradient(0, horizon, 0, VIEW_H);
+    grad.addColorStop(0, '#dbe3c5');
+    grad.addColorStop(0.32, '#e7dcc0');
+    grad.addColorStop(1, '#f4e0c4');
+    ctx.fillStyle = grad;
+    const apron = () => {
+      ctx.beginPath();
+      ctx.moveTo(-40, horizon + 16);
+      ctx.quadraticCurveTo(VIEW_W * 0.2, horizon - 10, VIEW_W * 0.44, horizon + 2);
+      ctx.quadraticCurveTo(VIEW_W * 0.68, horizon + 15, VIEW_W * 0.85, horizon + 5);
+      ctx.quadraticCurveTo(VIEW_W * 0.93, horizon - 2, VIEW_W + 40, horizon + 12);
+      ctx.lineTo(VIEW_W + 40, VIEW_H);
+      ctx.lineTo(-40, VIEW_H);
+      ctx.closePath();
+    };
+    apron();
+    ctx.fill();
+    const night = light?.night || 0;
+    if (night > 0.02) {
+      ctx.fillStyle = `rgba(16, 24, 48, ${night * 0.34})`;
+      apron();
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(120, 138, 92, .16)';
+    for (let i = 0; i < 30; i += 1) {
+      const x = 18 + ((i * 241) % (VIEW_W - 36));
+      const y = horizon + 16 + ((i * 97) % 70);
+      ctx.beginPath();
+      ctx.ellipse(x, y, 9 + (i % 4) * 3, 2.4, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(122, 108, 72, .1)';
+    for (let i = 0; i < 80; i += 1) {
+      const x = (i * 197) % VIEW_W;
+      const y = horizon + 34 + ((i * 83) % 430);
+      ctx.fillRect(x, y, 2 + (i % 3), 1.5);
+    }
+  }
+
+  exteriorLampBases() {
+    return [
+      ...[5.55, 9.95, 13.55].map((x) => ({ x, y: -1.05 })),
+      { x: -1.6, y: 11.2 },
+      { x: 17.4, y: 9.0 },
+    ].map((spot) => iso(spot.x, spot.y));
+  }
+
   drawExterior(now) {
     const { ctx } = this;
     const p = (x, y, z = 0) => iso(x, y, z);
-    const lampY = -1.05;
 
     ctx.save();
     this.ensureCityCache();
@@ -1488,13 +1569,17 @@ export class Warnet2D {
     this.drawOutdoorSign(p(8.65, -1.3), now);
 
     // street lamps + utility poles with overhead cables
-    [5.55, 9.95, 13.55].forEach((x, index) => this.drawStreetLamp(p(x, lampY), now, index));
+    this.exteriorLampBases().forEach((base, index) => this.drawStreetLamp(base, now, index));
     this.drawUtilityPoles(now);
 
     // ambient pedestrians on the sidewalk
     this.pedestrians.slice(0, this.graphics.pedestrians).forEach((ped) => this.drawPedestrian(ped, now));
     // pooled traffic
     this.vehicles.slice(0, this.graphics.traffic).forEach((vehicle) => this.drawVehicle(vehicle, now));
+    // foreground greenery anchors the wider lot
+    this.drawBackgroundTree(46, 616, 1.3);
+    this.drawBackgroundTree(232, 706, 0.85);
+    this.drawBackgroundTree(1392, 632, 1.15);
     ctx.restore();
   }
 
@@ -1890,13 +1975,12 @@ export class Warnet2D {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     if (this.graphics.lightPools && light.lamp > 0.05) {
-      [5.55, 9.95, 13.55].forEach((x) => {
-        const lamp = iso(x, -1.05, 0);
-        const pool = ctx.createRadialGradient(lamp.x, lamp.y - 6, 3, lamp.x, lamp.y - 6, 78);
+      this.exteriorLampBases().forEach((lamp) => {
+        const pool = ctx.createRadialGradient(lamp.x + 16, lamp.y - 6, 3, lamp.x + 16, lamp.y - 6, 78);
         pool.addColorStop(0, `rgba(255, 226, 150, ${0.2 * light.lamp})`);
         pool.addColorStop(1, 'rgba(255, 220, 140, 0)');
         ctx.fillStyle = pool;
-        ctx.beginPath(); ctx.ellipse(lamp.x, lamp.y - 6, 78, 32, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(lamp.x + 16, lamp.y - 6, 78, 32, 0, 0, Math.PI * 2); ctx.fill();
       });
     }
     ctx.restore();
@@ -1934,8 +2018,7 @@ export class Warnet2D {
       rr(ctx, 21, -13, 4, 5, 1); ctx.fill();
       ctx.restore();
     });
-    [5.55, 9.95, 13.55].forEach((x) => {
-      const head = iso(x, -1.05, 0);
+    this.exteriorLampBases().forEach((head) => {
       const halo = ctx.createRadialGradient(head.x + 18, head.y - 98, 2, head.x + 18, head.y - 98, 58);
       halo.addColorStop(0, `rgba(255, 240, 168, ${0.16 + lamp * 0.3})`);
       halo.addColorStop(1, 'rgba(255, 235, 160, 0)');
