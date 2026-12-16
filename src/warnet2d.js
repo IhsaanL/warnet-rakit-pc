@@ -5,7 +5,7 @@ import {
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
   tickTournament, GRAPHICS, getGraphicsQuality, logAlert, recordTransaction,
-  trafficFactor, rowdyRisk,
+  trafficFactor, rowdyRisk, staffCount,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -40,9 +40,9 @@ const CASHIER = { x: 1.55, y: 6.7 };
 const SNACK = { x: 4.8, y: 7.0 };
 const ENTRANCE = { x: 10.2, y: 0.3 };
 const STAFF_HOME = {
-  operator: { x: 1.15, y: 7.25 },
-  technician: { x: 9.55, y: 6.15 },
-  senior: { x: 7.4, y: 6.5 },
+  kasir: { x: 1.15, y: 7.25 },
+  operator: { x: 9.55, y: 6.15 },
+  security: { x: 9.7, y: 1.25 },
 };
 
 const iso = (x, y, z = 0) => ({
@@ -158,11 +158,7 @@ export class Warnet2D {
       speed: rand(0.3, 1),
     }));
     this.state = state;
-    this.staffActors = {
-      operator: this.makeStaffActor('operator'),
-      technician: this.makeStaffActor('technician'),
-      senior: this.makeStaffActor('senior'),
-    };
+    this.staffActors = {};
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerUp = this.onPointerUp.bind(this);
@@ -224,13 +220,19 @@ export class Warnet2D {
     return (station?.floor || 1) === this.floor;
   }
 
-  makeStaffActor(role) {
-    const home = STAFF_HOME[role];
+  makeStaffActor(role, index) {
+    const base = STAFF_HOME[role] || { x: 7, y: 7 };
+    const home = {
+      x: base.x + (index % 2) * 0.62,
+      y: base.y + Math.floor(index / 2) * 0.5,
+    };
     return {
+      key: `${role}-${index}`,
       role,
+      index,
       x: home.x,
       y: home.y,
-      home: { ...home },
+      home,
       phase: 'idle',
       progress: 0,
       task: null,
@@ -238,6 +240,21 @@ export class Warnet2D {
       bubbleTimer: 0,
       workTimer: 0,
     };
+  }
+
+  syncStaffActors() {
+    const wanted = new Set();
+    Object.keys(STAFF_HOME).forEach((role) => {
+      const count = Math.min(6, staffCount(role));
+      for (let index = 0; index < count; index += 1) {
+        const key = `${role}-${index}`;
+        wanted.add(key);
+        if (!this.staffActors[key]) this.staffActors[key] = this.makeStaffActor(role, index);
+      }
+    });
+    Object.keys(this.staffActors).forEach((key) => {
+      if (!wanted.has(key)) delete this.staffActors[key];
+    });
   }
 
   resize() {
@@ -385,6 +402,7 @@ export class Warnet2D {
         state.cash += earned;
         state.totalEarned += earned;
         station.condition = Math.max(45, station.condition - dt * 0.012);
+        station.dirt = Math.min(100, (Number(station.dirt) || 0) + dt * 0.3);
         if (customer.floatBucket > 280) {
           this.addFloater(station, `+${formatRupiah(customer.floatBucket)}`, '#2f8d72');
           customer.floatBucket = 0;
@@ -429,7 +447,8 @@ export class Warnet2D {
       }
 
       if (customer.order) {
-        customer.order.patience -= dt * (state.staff?.operator ? 0.6 : 1);
+        const kasirBoost = 1 / (1 + 0.35 * Math.min(2, staffCount('kasir')));
+        customer.order.patience -= dt * kasirBoost;
         if (customer.order.patience <= 0) {
           customer.happiness = Math.max(0, customer.happiness - 16);
           this.addFeed(`${customer.name} batal pesan. Laper, nih…`, 'bad');
@@ -451,20 +470,30 @@ export class Warnet2D {
     if (!satisfied && owes > 400 && Math.random() < 0.45 && (station.floor || 1) === this.floor) {
       const layout = this.layoutFor(station);
       if (layout) {
-        this.chaosEvents.push({
-          type: 'dash', stationId: station.id, name: customer.name,
-          shirt: customer.shirt, skin: customer.skin, hair: customer.hair,
-          fee: owes,
-          start: { x: layout.x + 0.15, y: layout.y + 0.88 }, progress: 0, duration: 4.2, age: 0,
-        });
         const bill = Math.round(station.income || 0);
         if (bill > 0) recordTransaction('Billing Sewa PC', `${customer.name} · ${station.name}`, bill);
-        addCash(-owes, { category: 'Kerugian Maling/Kabur', description: `Kabur tanpa bayar · ${customer.name}` });
-        this.addFeed(`💨 ${customer.name} kabur tanpa bayar! Kejar & klik dia!`, 'bad');
-        this.notify(`💨 ${customer.name} kabur! Klik dia sebelum keluar pintu.`, 'bad');
-        logAlert(`${customer.name} kabur tanpa bayar di ${station.name}`, 'bad');
-        audio.play('error');
+        if (staffCount('kasir') > 0) {
+          // Kasir mencegat pelanggan yang mencoba kabur di pintu; tagihan penuh tertagih.
+          this.addFeed(`🧑‍💼 Kasir mencegat ${customer.name}! Tagihan ${formatRupiah(bill)} tertagih.`, 'cash');
+          this.notify(`🧑‍💼 Kasir mencegat ${customer.name}. Tagihan ${formatRupiah(bill)} aman!`, 'cash');
+          this.bubbleRole('kasir', 'Kabur, ya? Bayar dulu!');
+          station.dirt = Math.min(100, (Number(station.dirt) || 0) + 6);
+          audio.play('cash');
+        } else {
+          this.chaosEvents.push({
+            type: 'dash', stationId: station.id, name: customer.name,
+            shirt: customer.shirt, skin: customer.skin, hair: customer.hair,
+            fee: owes,
+            start: { x: layout.x + 0.15, y: layout.y + 0.88 }, progress: 0, duration: 4.2, age: 0,
+          });
+          addCash(-owes, { category: 'Kerugian Maling/Kabur', description: `Kabur tanpa bayar · ${customer.name}` });
+          this.addFeed(`💨 ${customer.name} kabur tanpa bayar! Kejar & klik dia!`, 'bad');
+          this.notify(`💨 ${customer.name} kabur! Klik dia sebelum keluar pintu.`, 'bad');
+          logAlert(`${customer.name} kabur tanpa bayar di ${station.name}`, 'bad');
+          audio.play('error');
+        }
       }
+      station.dirt = Math.min(100, (Number(station.dirt) || 0) + 6);
       station.customer = null;
       station.minutes = 0;
       station.income = 0;
@@ -545,12 +574,36 @@ export class Warnet2D {
     this.chaosTimer = rand(22, 38) * protection * tournamentPressure * (decorVisible('ac') ? 0.92 : 1);
   }
 
+  hasTrouble() {
+    return this.chaosEvents.some((ev) => ev.type === 'thief' || ev.type === 'rowdy' || ev.type === 'dash');
+  }
+
+  bubbleRole(role, text) {
+    const actor = Object.values(this.staffActors).find((entry) => entry.role === role);
+    if (!actor) return;
+    actor.bubble = text;
+    actor.bubbleTimer = 3;
+  }
+
+  securityIntercept(ev) {
+    this.bubbleRole('security', ev.type === 'thief' ? 'Maling, berhenti!' : 'Tenang, pak!');
+    this.calmTroublemaker(ev, true);
+  }
+
   /* ---------------- troublemaker events ---------------- */
   updateTrouble(dt) {
+    const securityCount = staffCount('security');
     // advance existing events
     for (let i = this.chaosEvents.length - 1; i >= 0; i -= 1) {
       const ev = this.chaosEvents[i];
       ev.age += dt;
+      if (securityCount > 0 && (ev.type === 'rowdy' || ev.type === 'thief')) {
+        ev.securityTimer = (ev.securityTimer == null ? (ev.type === 'thief' ? 2.2 : 1.4) : ev.securityTimer) - dt * Math.min(2, securityCount);
+        if (ev.securityTimer <= 0) {
+          this.securityIntercept(ev);
+          continue;
+        }
+      }
       if (ev.type === 'rowdy') {
         ev.timer -= dt;
         const station = state.stations.find((s) => s.id === ev.stationId);
@@ -639,7 +692,7 @@ export class Warnet2D {
     return this.chaosEvents.find((ev) => ev.type === 'rowdy' && ev.stationId === stationId) || null;
   }
 
-  calmTroublemaker(ev) {
+  calmTroublemaker(ev, bySecurity = false) {
     if (!ev) return;
     const index = this.chaosEvents.indexOf(ev);
     if (index === -1) return;
@@ -648,8 +701,8 @@ export class Warnet2D {
     if (ev.type === 'rowdy') {
       if (station?.customer) station.customer.happiness = Math.max(5, station.customer.happiness - 6);
       state.reputation = Math.min(5, state.reputation + 0.01);
-      this.addFeed(`😌 ${ev.name} ditegur dan tenang.`, 'good');
-      this.notify('😌 Pelanggan rusuh berhasil ditenangkan.', 'good');
+      this.addFeed(bySecurity ? `💂 Security menenangkan ${ev.name}.` : `😌 ${ev.name} ditegur dan tenang.`, 'good');
+      this.notify(bySecurity ? '💂 Security menenangkan pelanggan rusuh.' : '😌 Pelanggan rusuh berhasil ditenangkan.', 'good');
       audio.play('click');
       saveGame();
     } else if (ev.type === 'dash') {
@@ -660,11 +713,13 @@ export class Warnet2D {
       audio.play('cash');
       saveGame();
     } else if (ev.type === 'thief') {
-      const reward = 250;
-      addCash(reward, { category: 'Denda Pelanggan', description: 'Bonus tangkap maling' });
-      state.reputation = Math.min(5, state.reputation + 0.02);
-      this.addFeed(`👮 Maling tertangkap! Bonus keamanan +${formatRupiah(reward)}.`, 'good');
-      this.notify('👮 Maling tertangkap sebelum kabur!', 'good');
+      const reward = bySecurity ? 350 : 250;
+      addCash(reward, { category: 'Denda Pelanggan', description: bySecurity ? 'Security mencegat maling' : 'Bonus tangkap maling' });
+      state.reputation = Math.min(5, state.reputation + (bySecurity ? 0.03 : 0.02));
+      this.addFeed(bySecurity
+        ? `💂 Security mencegat maling! Bonus +${formatRupiah(reward)}.`
+        : `👮 Maling tertangkap! Bonus keamanan +${formatRupiah(reward)}.`, 'good');
+      this.notify(bySecurity ? '💂 Security mencegat maling sebelum kabur!' : '👮 Maling tertangkap sebelum kabur!', 'good');
       audio.play('cash');
       saveGame();
     }
@@ -897,17 +952,8 @@ export class Warnet2D {
   }
 
   updateStaff(dt) {
+    this.syncStaffActors();
     Object.values(this.staffActors).forEach((actor) => {
-      const hired = Boolean(state.staff?.[actor.role]);
-      if (!hired) {
-        actor.phase = 'idle';
-        actor.task = null;
-        actor.bubble = '';
-        actor.bubbleTimer = 0;
-        actor.x = actor.home.x;
-        actor.y = actor.home.y;
-        return;
-      }
       actor.bubbleTimer = Math.max(0, actor.bubbleTimer - dt);
       if (actor.phase === 'idle') {
         this.assignStaffTask(actor);
@@ -957,9 +1003,12 @@ export class Warnet2D {
   }
 
   assignStaffTask(actor) {
-    if (actor.role === 'operator') {
+    if (actor.role === 'kasir') {
       if (!state.upgrades.snack) return;
-      const station = state.stations.find((s) => stationIsActive(s) && s.customer?.order);
+      const takenStations = new Set(Object.values(this.staffActors)
+        .filter((other) => other !== actor && other.task?.kind === 'order')
+        .map((other) => other.task.stationId));
+      const station = state.stations.find((s) => stationIsActive(s) && s.customer?.order && !takenStations.has(s.id));
       if (!station) return;
       const layout = this.layoutFor(station);
       if (!layout) return;
@@ -967,25 +1016,43 @@ export class Warnet2D {
         'Antar Pesanan...', { kind: 'order', stationId: station.id }, 0.8);
       return;
     }
-    if (state.powerTripped) {
+    if (actor.role === 'security') {
+      if (actor.index > 0) return;
+      const trouble = this.chaosEvents.find((ev) => ev.type === 'thief' || ev.type === 'rowdy');
+      if (!trouble) return;
+      const station = state.stations.find((entry) => entry.id === trouble.stationId);
+      const layout = station ? this.layoutFor(station) : null;
+      const tx = layout ? layout.x + 0.15 : 9.7;
+      const ty = layout ? layout.y + 1.35 : 1.25;
+      this.startStaffWalk(actor, tx, ty,
+        trouble.type === 'thief' ? 'Kejar Maling!' : 'Tegur yang Rusuh!',
+        { kind: 'calm', event: trouble }, 1.2);
+      return;
+    }
+    // Operator: bersihkan bilik kotor, debu, kabel LAN, lalu bantu reboot router/MCB.
+    if (actor.index === 0 && state.powerTripped) {
       this.startStaffWalk(actor, 9.0, 0.9, 'Reset MCB...', { kind: 'power' }, 2.6);
       return;
     }
-    if (state.router.owned && !state.router.online && this.routerReboot <= 0) {
+    if (actor.index === 0 && state.router.owned && !state.router.online && this.routerReboot <= 0) {
       this.startStaffWalk(actor, 6.65, 0.8, 'Restart Wi-Fi...', { kind: 'router' }, 2.2);
       return;
     }
-    if (actor.role === 'senior') {
-      const target = state.stations.find((s) => stationIsActive(s) && s.faults.length);
-      if (!target) return;
-      const fault = target.faults[0];
-      const layout = this.layoutFor(target);
-      if (!fault || !layout) return;
-      this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
-        `Servis ${fault.label}...`, { kind: 'fault', stationId: target.id, faultType: fault.type, senior: true }, 10);
-      return;
+    const takenStations = new Set(Object.values(this.staffActors)
+      .filter((other) => other !== actor && other.task)
+      .map((other) => `${other.task.kind}:${other.task.stationId}`));
+    const dirty = state.stations.find((s) => stationIsActive(s)
+      && (Number(s.dirt) || 0) >= 35 && !takenStations.has(`clean:${s.id}`));
+    if (dirty) {
+      const layout = this.layoutFor(dirty);
+      if (layout) {
+        this.startStaffWalk(actor, layout.x + 0.15, layout.y + 1.55,
+          'Bersihin Bilik...', { kind: 'clean', stationId: dirty.id }, 2.4);
+        return;
+      }
     }
     const station = state.stations.find((s) => stationIsActive(s)
+      && !takenStations.has(`fault:${s.id}`)
       && s.faults.some((fault) => fault.type === 'dust' || fault.type === 'cable'));
     if (!station) return;
     const fault = station.faults.find((entry) => entry.type === 'dust' || entry.type === 'cable');
@@ -1009,10 +1076,31 @@ export class Warnet2D {
       }
       return;
     }
+    if (task.kind === 'clean') {
+      const station = state.stations.find((s) => s.id === task.stationId);
+      if (!station) return;
+      station.dirt = 0;
+      station.condition = Math.min(100, station.condition + 6);
+      if (station.customer) station.customer.happiness = Math.min(100, station.customer.happiness + 6);
+      actor.bubble = 'Bilik kinclong!';
+      actor.bubbleTimer = 2.2;
+      this.addFeed(`🧹 Operator membersihkan ${station.name}. Cooling & kondisi naik.`, 'good');
+      audio.play('air');
+      saveGame();
+      return;
+    }
+    if (task.kind === 'calm') {
+      const ev = task.event;
+      if (ev && this.chaosEvents.includes(ev)) {
+        this.bubbleRole('security', ev.type === 'thief' ? 'Maling, berhenti!' : 'Tenang, pak!');
+        this.calmTroublemaker(ev, true);
+      }
+      return;
+    }
     if (task.kind === 'power') {
       if (restorePower()) {
-        this.addFeed('Teknisi junior menaikkan MCB. Listrik kembali menyala! ⚡', 'good');
-        this.notify('⚡ Teknisi junior beresin MCB. Warnet terang lagi!', 'good');
+        this.addFeed('Operator menaikkan MCB. Listrik kembali menyala! ⚡', 'good');
+        this.notify('⚡ Operator beresin MCB. Warnet terang lagi!', 'good');
         actor.bubble = 'Listrik nyala!';
         actor.bubbleTimer = 2.2;
         audio.play('post');
@@ -1024,8 +1112,8 @@ export class Warnet2D {
         state.router.online = true;
         this.routerReboot = 0;
         this.routerTimer = rand(45, 80);
-        this.addFeed('Teknisi junior menyalakan ulang router. WiFi lancar! 📶', 'good');
-        this.notify('📶 Teknisi junior beresin Wi-Fi. Internet kembali!', 'good');
+        this.addFeed('Operator menyalakan ulang router. WiFi lancar! 📶', 'good');
+        this.notify('📶 Operator beresin Wi-Fi. Internet kembali!', 'good');
         actor.bubble = 'Wi-Fi lancar!';
         actor.bubbleTimer = 2.2;
         audio.play('post');
@@ -1041,15 +1129,14 @@ export class Warnet2D {
       const [fault] = station.faults.splice(index, 1);
       station.condition = Math.min(100, station.condition + 5);
       state.repairsDone += 1;
-      const spareCost = task.senior ? Math.round((fault.fee || 500) * 0.35) : 0;
-      if (spareCost > 0) addCash(-spareCost, { category: 'Belanja Sparepart', description: `Spare ${fault.label} · ${station.name}` });
-      actor.bubble = task.senior ? 'Beres, bos!' : 'Beres, bos!';
+      const spareCost = 0;
+      actor.bubble = 'Beres, bos!';
       actor.bubbleTimer = 2.2;
       this.addFeed(
-        `${task.senior ? 'Teknisi senior' : 'Teknisi junior'} membereskan ${fault.label.toLowerCase()} di ${station.name}${spareCost ? ` (-${formatRupiah(spareCost)} spare part)` : ''}.`,
+        `Operator membereskan ${fault.label.toLowerCase()} di ${station.name}.`,
         'good',
       );
-      this.notify(`🧑‍🔧 ${fault.icon} ${fault.label} di ${station.name} beres!`, 'good');
+      this.notify(`🧹 ${fault.icon} ${fault.label} di ${station.name} beres!`, 'good');
       audio.play(task.faultType === 'dust' ? 'air' : 'cable');
       saveGame();
     }
@@ -2626,8 +2713,8 @@ export class Warnet2D {
     const layout = CASHIER;
     this.shadowAt(base, 84, 18, 0.16);
 
-    // operator behind counter (the hired one is animated separately)
-    if (!state.staff?.operator) {
+    // static cashier only when no Kasir is hired
+    if (staffCount('kasir') === 0) {
       const headX = base.x - 4;
       const headY = base.y - 83;
       ctx.fillStyle = '#83d6c4';
@@ -3097,6 +3184,32 @@ export class Warnet2D {
     ctx.moveTo(base.x + 10, base.y - 24);
     ctx.bezierCurveTo(base.x + 18, base.y + 2, base.x + 5, base.y + 8, base.x - 2, base.y + 14);
     ctx.stroke();
+
+    // dirt & dust buildup from busy sessions
+    const dirt = Number(station.dirt) || 0;
+    if (dirt >= 35) {
+      const alpha = clamp((dirt - 25) / 100, 0.08, 0.42);
+      ctx.save();
+      ctx.fillStyle = `rgba(116, 86, 52, ${alpha})`;
+      ctx.beginPath(); ctx.ellipse(base.x - 18, base.y - 62, 15, 5, 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(base.x + 22, base.y - 57, 9, 3.5, -0.15, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(120, 130, 122, ${alpha + 0.12})`;
+      ctx.beginPath(); ctx.arc(base.x + 36, base.y - 48, 7, 0, Math.PI * 2); ctx.fill();
+      const label = '🧹 KOTOR';
+      ctx.font = '800 7px "Nunito", sans-serif';
+      const w = ctx.measureText(label).width + 12;
+      const bx = clamp(base.x - w / 2, 4, VIEW_W - w - 4);
+      const by = base.y - 132 + Math.sin(now * 0.004 + layout.x) * 1.5;
+      ctx.fillStyle = 'rgba(255, 244, 224, .95)';
+      ctx.strokeStyle = '#c98a4b';
+      ctx.lineWidth = 1.4;
+      rr(ctx, bx, by, w, 15, 7);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#9a6128';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, bx + w / 2, by + 10.5);
+      ctx.restore();
+    }
 
     // monitor
     const mw = vip ? 78 : 66;
@@ -3605,8 +3718,8 @@ export class Warnet2D {
 
   /* ---------------- rendering: staff ---------------- */
   drawStaff(now) {
+    this.syncStaffActors();
     Object.values(this.staffActors).forEach((actor) => {
-      if (!state.staff?.[actor.role]) return;
       this.drawStaffActor(actor, now);
     });
   }
@@ -3618,12 +3731,13 @@ export class Warnet2D {
     const working = actor.phase === 'working';
     const step = moving ? Math.sin(now * 0.016) : Math.sin(now * 0.003);
     const bob = moving ? Math.abs(step) * 1.6 : Math.sin(now * 0.002) * 0.7;
-    const operator = actor.role === 'operator';
-    const senior = actor.role === 'senior';
-    const shirt = operator ? '#8ee4d2' : senior ? '#f0d39b' : '#9cc4ec';
-    const apron = operator ? '#3f9d8d' : senior ? '#b98a4c' : '#4d7fba';
+    const role = actor.role;
+    const roleStyle = {
+      kasir: { label: 'KASIR', accent: '#2f8d72', shirt: '#8ee4d2', apron: '#3f9d8d', hair: '#3f2a1d' },
+      operator: { label: 'OPERATOR', accent: '#3b6fa8', shirt: '#9cc4ec', apron: '#4d7fba', hair: '#2e2b28' },
+      security: { label: 'SECURITY', accent: '#b3452f', shirt: '#5b6b8c', apron: '#2f3a55', hair: '#2b2622' },
+    }[role] || { label: 'STAFF', accent: '#3f9d8d', shirt: '#8ee4d2', apron: '#3f9d8d', hair: '#3f2a1d' };
     const skin = '#efb68f';
-    const hair = operator ? '#3f2a1d' : senior ? '#5b5148' : '#2e2b28';
 
     this.shadowAt({ x: base.x, y: base.y + 3 }, 16, 5, 0.13);
     ctx.save();
@@ -3632,10 +3746,10 @@ export class Warnet2D {
     ctx.beginPath(); ctx.moveTo(base.x + 3, base.y - 18 + bob); ctx.lineTo(base.x + 5 + step * 3, base.y - 1); ctx.stroke();
 
     // body + apron
-    ctx.fillStyle = shirt;
+    ctx.fillStyle = roleStyle.shirt;
     ctx.strokeStyle = 'rgba(80, 50, 35, .25)'; ctx.lineWidth = 1.3;
     rr(ctx, base.x - 10, base.y - 41 + bob, 20, 25, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = apron;
+    ctx.fillStyle = roleStyle.apron;
     rr(ctx, base.x - 7, base.y - 34 + bob, 14, 17, 5); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,.38)';
     rr(ctx, base.x - 4, base.y - 32 + bob, 8, 3, 1.5); ctx.fill();
@@ -3649,39 +3763,38 @@ export class Warnet2D {
     // head
     ctx.fillStyle = skin;
     ctx.beginPath(); ctx.arc(base.x, base.y - 49 + bob, 10, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = hair;
+    ctx.fillStyle = roleStyle.hair;
     ctx.beginPath(); ctx.arc(base.x, base.y - 51 + bob, 10.5, Math.PI, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.ellipse(base.x - 8, base.y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#74452f';
     ctx.beginPath(); ctx.arc(base.x - 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(base.x + 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
-    if (!operator) {
-      ctx.fillStyle = '#5d89c2';
+    if (role === 'operator' || role === 'security') {
+      const capColor = role === 'security' ? '#2f3a55' : '#5d89c2';
+      ctx.fillStyle = capColor;
       rr(ctx, base.x - 11, base.y - 57 + bob, 22, 6, 3); ctx.fill();
-      ctx.fillStyle = '#3f6d9f';
+      ctx.fillStyle = role === 'security' ? '#1f273b' : '#3f6d9f';
       rr(ctx, base.x - 6, base.y - 59 + bob, 12, 4, 2); ctx.fill();
+      if (role === 'security') {
+        ctx.fillStyle = '#ffe7a1';
+        ctx.beginPath(); ctx.arc(base.x, base.y - 58 + bob, 1.8, 0, Math.PI * 2); ctx.fill();
+      }
     }
     ctx.restore();
 
-    if (working && actor.task?.senior) {
-      const total = Math.max(0.1, actor.task.work || 10);
-      const ratio = clamp(1 - actor.workTimer / total, 0, 1);
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 251, 238, .95)';
-      ctx.strokeStyle = '#d6b083';
-      ctx.lineWidth = 1.2;
-      rr(ctx, base.x - 30, base.y - 72, 60, 9, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#e6b45c';
-      rr(ctx, base.x - 28, base.y - 70, 56 * ratio, 5, 2.5);
-      ctx.fill();
-      ctx.fillStyle = '#8b6443';
-      ctx.font = '800 7px "Nunito", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('SERVIS 10s', base.x, base.y - 77);
-      ctx.restore();
-    }
+    // role badge above head
+    ctx.save();
+    ctx.font = '800 7px "Nunito", sans-serif';
+    const badgeW = Math.max(28, ctx.measureText(roleStyle.label).width + 14);
+    const badgeX = base.x - badgeW / 2;
+    const badgeY = base.y - 70 - bob;
+    ctx.fillStyle = roleStyle.accent;
+    rr(ctx, badgeX, badgeY, badgeW, 13, 6.5);
+    ctx.fill();
+    ctx.fillStyle = '#fffdf3';
+    ctx.textAlign = 'center';
+    ctx.fillText(roleStyle.label, base.x, badgeY + 9.5);
+    ctx.restore();
 
     if (actor.bubble && actor.bubbleTimer > 0) {
       ctx.save();
@@ -3689,11 +3802,11 @@ export class Warnet2D {
       const text = actor.bubble;
       const w = ctx.measureText(text).width + 18;
       const bx = clamp(base.x - w / 2, 8, VIEW_W - w - 8);
-      const by = base.y - 78 - bob;
+      const by = base.y - 92 - bob;
       ctx.shadowColor = 'rgba(140, 90, 52, .22)';
       ctx.shadowBlur = this.graphics?.shadows ? 9 : 0;
       ctx.fillStyle = '#fffdf3';
-      ctx.strokeStyle = operator ? '#8fd9c8' : '#9cc4ec';
+      ctx.strokeStyle = roleStyle.accent;
       ctx.lineWidth = 1.8;
       rr(ctx, bx, by, w, 20, 9);
       ctx.fill(); ctx.stroke();

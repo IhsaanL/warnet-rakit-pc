@@ -40,9 +40,14 @@
           <div id="loading-bar" class="title-bar"></div>
         </div>
       </div>
+      <div class="title-mode" role="group" aria-label="Pilih mode permainan">
+        <button id="btn-title-career" class="btn btn-chip is-active" type="button" aria-pressed="true">🎮 Mode Karir</button>
+        <button id="btn-title-sandbox" class="btn btn-chip" type="button" aria-pressed="false">🧪 Mode Sandbox</button>
+      </div>
+      <p id="title-mode-note" class="title-mode-note">Karir: mulai dari ruko kosong dan bangun warnet dari nol. Save terpisah dari Sandbox.</p>
       <div class="title-actions">
         <button id="btn-new-game" class="btn btn-orange title-btn" type="button" disabled>🏚️ Mulai dari 0 (New Game)</button>
-        <button id="btn-continue-save" class="btn btn-mint title-btn" type="button" disabled>💾 Lanjutkan Save</button>
+        <button id="btn-continue-save" class="btn btn-mint title-btn" type="button" disabled>💾 Lanjutkan Save Karir</button>
       </div>
       <p class="title-foot">💾 Auto-save browser · 🪑 Toko furnitur · 🔧 Rakit PC 3D</p>
     </div>
@@ -96,6 +101,7 @@
       <button id="btn-staff" class="btn btn-chip" type="button" aria-label="Karyawan"><span class="chip-ico" aria-hidden="true">🧑‍💼</span><span class="chip-label">Karyawan</span></button>
       <button id="btn-graphics" class="btn btn-chip" type="button" aria-label="Kualitas grafik" title="Kualitas grafik"><span class="chip-ico" aria-hidden="true">🎛️</span><span class="chip-label" id="graphics-label">Grafik: Med</span></button>
       <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
+      <button id="btn-game-mode" class="btn btn-chip mode-chip" type="button" aria-label="Mode Karir. Klik untuk ganti mode." title="Ganti Mode Karir / Sandbox">🎮 Karir</button>
       <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
     </nav>
   </header>
@@ -123,6 +129,7 @@
           <button id="btn-clean-all" class="btn btn-mint" type="button">🧹 Bersihkan Ringan</button>
           <button id="btn-tournament" class="btn btn-orange" type="button">🏆 Turnamen</button>
           <button id="btn-close-day" class="btn btn-soft" type="button" title="Lewati sisa hari dan langsung tutup warung">🌙 Tutup Warung</button>
+          <button id="btn-skip-night" class="btn btn-night" type="button" title="Lewati malam: tutup buku 00:00 lalu buka 07:00." disabled>🌙 Skip Malam → Pagi</button>
         </div>
       </div>
 
@@ -359,7 +366,7 @@
     <div class="modal-card staff-card">
       <button id="btn-staff-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup karyawan">✕</button>
       <h2 id="staff-title">🧑‍💼 Karyawan</h2>
-      <p class="modal-sub">Rekrut karyawan untuk otomatisasi ringan. Gaji dipotong otomatis setiap hari.</p>
+      <p class="modal-sub">Rekrut banyak karyawan per peran. Gaji dipotong otomatis pukul 00:00 dan tercatat di Keuangan.</p>
       <div id="staff-grid" class="staff-grid"></div>
       <p id="staff-note" class="shop-note" aria-live="polite"></p>
     </div>
@@ -373,14 +380,15 @@
         <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 15.000.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
         <article><h3>🪑 Furnitur &amp; Ruko</h3><p>Bilik Reguler dan VIP masing-masing butuh meja &amp; kursi dulu sebelum PC dipasang. Router Wi-Fi wajib agar pelanggan online datang. Rak mie &amp; kulkas membuka pesanan, dekorasi menaikkan kenyamanan.</p></article>
         <article><h3>⚙️ Atur Warnet</h3><p>Ganti nama warnet, pasang harga PC dan menu sesukamu, tukar tier bilik, pindahkan Rig Custom, serta sembunyikan dekorasi. Harga terlalu mahal menurunkan jumlah pelanggan dan kebahagiaan.</p></article>
-        <article><h3>🧑‍💼 Karyawan</h3><p>Kasir &amp; Pelayan otomatis mengantar pesanan dan menambah kesabaran pelanggan. Teknisi Junior hanya menangani Wi-Fi putus, kabel LAN longgar, dan debu. Teknisi Senior menyervis semua kerusakan hardware dalam 10 detik dengan biaya spare part; pesanan rakit tetap manual.</p></article>
+        <article><h3>🧑‍💼 Karyawan</h3><p>Bisa merekrut lebih dari satu orang per peran. <strong>Kasir</strong> mengantar pesanan, mempercepat pelanggan sabar, dan mencegat pelanggan yang kabur tanpa bayar. <strong>Operator</strong> membersihkan bilik kotor, menyemprot debu PC, memperbaiki kabel LAN, dan membantu restart Wi-Fi/MCB. <strong>Security</strong> mencegat Maling dan menenangkan pelanggan Rusuh otomatis. Gaji dipotong tiap pukul 00:00 dan masuk ledger Keuangan.</p></article>
         <article><h3>🏬 Ekspansi Ruko</h3><p>Buka Furnitur &amp; Ruko untuk membeli Akuisisi Ruko Sebelah (4 bilik + sofa tunggu) lalu Bangun Lantai 2 (6 bilik VIP esports). Pakai tombol Lantai 1 / Lantai 2 di atas canvas untuk berpindah lantai; semua bilik tetap menghasilkan uang bersamaan.</p></article>
         <article><h3>🏆 Turnamen</h3><p>Setelah ruko diekspansi, tombol Turnamen aktif. Selama 60 detik semua bilik dibebani tinggi: pantau daya listrik dan servis PC yang rusak. Jika listrik tidak padam dan semua PC bertahan, hadiah kas besar dan reputasi menanti.</p></article>
         <article><h3>🎛️ Grafik &amp; Suhu</h3><p>Tombol Grafik mengganti Low / Med / High: kualitas bayangan, lalu lintas, dan partikel 3D ikut menyesuaikan. PC aktif memanaskan ruangan; pasang AC dan fan agar pelanggan tetap betah. Suhu tampil di status lantai.</p></article>
         <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
-        <article><h3>🕒 Waktu &amp; Hari</h3><p>Jam berjalan otomatis dari 08:00 sampai tengah malam. Tekan tombol 1x/2x atau tombol T untuk mempercepat; waktu berhenti saat kamu di Meja Rakit. Hari kerja ramai sore, akhir pekan ramai sampai malam. Saat 23:45 muncul peringatan biaya; pukul 00:00 listrik dan gaji dipotong lalu laporan harian muncul. Tombol Tutup Warung mempercepat ke tengah malam, tapi tidak bisa dipakai saat masih ada pelanggan.</p></article>
+        <article><h3>🕒 Waktu &amp; Hari</h3><p>Jam berjalan otomatis dari 08:00 sampai tengah malam. Tekan tombol 1x/2x atau tombol T untuk mempercepat; waktu berhenti saat kamu di Meja Rakit. Hari kerja ramai sore, akhir pekan ramai sampai malam. Saat 23:45 muncul peringatan biaya; pukul 00:00 listrik dan gaji dipotong lalu laporan harian muncul. Tombol <strong>Skip Malam → Pagi</strong> aktif mulai 18:00 dan melompat ke 07:00 esok hari, tapi terkunci saat masih ada pelanggan bermain atau maling/rusuh belum selesai. Tombol Tutup Warung tetap tersedia.</p></article>
+        <article><h3>🧪 Mode Karir vs Sandbox</h3><p>Ganti mode di layar judul atau tombol mode di topbar. Karir memakai save normal; Sandbox memakai save terpisah dengan kas Rp 999.999.999, semua part &amp; upgrade terbuka, serta ekspansi ruko langsung aktif. Progres Karir tidak pernah tertimpa Sandbox.</p></article>
         <article><h3>⌨️ Shortcut</h3><p><strong>T</strong> ganti kecepatan waktu 1x/2x, <strong>H</strong> sembunyikan atau tampilkan UI, <strong>Esc</strong> tutup panel dan modal.</p></article>
-        <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser. Refresh tidak menghapus warnetmu. Tombol Unduh Backup menyimpan file JSON; Muat Backup memulihkannya di browser atau perangkat lain. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
+        <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser dengan kunci save terpisah untuk Karir dan Sandbox. Refresh tidak menghapus warnetmu. Tombol Unduh Backup menyimpan file JSON; Muat Backup memulihkannya ke mode yang sedang aktif. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>
       <div class="save-tools">
         <button id="btn-save-export" class="btn btn-mint" type="button">💾 Unduh Backup</button>

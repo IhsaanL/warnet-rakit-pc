@@ -3,14 +3,15 @@ import {
   state, saveGame, resetGame, formatRupiah, addCash, spendCash, hourlyRate,
   repairStation, upgradeCondition, installCustomRig, installCaseFan,
   buyShopItem, ensureBuildOrders, completeBuildOrder, acceptBuildOrder,
-  cancelActiveOrder, advanceGameClock, nextDay, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
+  cancelActiveOrder, advanceGameClock, nextDay, skipToMorning, SHOP_ITEMS, FURNITURE_ITEMS, ROOM_UPGRADES, STAFF_TYPES,
   buyFurnitureItem, installBoothPC, stationIsActive, hasSavedGame, comfortRating,
-  setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages,
+  setStationTier, toggleStationRig, toggleDecor, hireStaff, fireStaff, dailyWages, staffCount,
   demandFactor, priceFairness, decorVisible, currentWatts, nextPowerStep, restorePower,
   GRAPHICS, getGraphicsQuality, setGraphicsQuality, startTournament, tournamentUnlocked,
   TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
   financeSummary, buildPartsCost, buildLaborCost, gameClockLabel, formatGameClock,
   weekdayName, trafficInfo, timeOfDay, projectedDailyCost,
+  getGameMode, switchGameMode, getSaveKey,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -60,6 +61,11 @@ const dom = {
   btnCallCustomer: $('btn-call-customer'),
   btnCleanAll: $('btn-clean-all'),
   btnCloseDay: $('btn-close-day'),
+  btnSkipNight: $('btn-skip-night'),
+  btnGameMode: $('btn-game-mode'),
+  btnTitleCareer: $('btn-title-career'),
+  btnTitleSandbox: $('btn-title-sandbox'),
+  titleModeNote: $('title-mode-note'),
   btnSaveExport: $('btn-save-export'),
   btnSaveImport: $('btn-save-import'),
   saveImportFile: $('save-import-file'),
@@ -147,6 +153,98 @@ function toggleTimeSpeed() {
   timeSpeed = timeSpeed === 1 ? 2 : 1;
   refreshTimeSpeedUi();
   audio.play('click');
+}
+
+/* ---------------- game mode + night skip ---------------- */
+function refreshModeUi() {
+  const sandbox = getGameMode() === 'sandbox';
+  document.body.classList.toggle('mode-sandbox', sandbox);
+  if (dom.btnGameMode) {
+    dom.btnGameMode.textContent = sandbox ? '🧪 Sandbox' : '🎮 Karir';
+    dom.btnGameMode.classList.toggle('is-sandbox', sandbox);
+    dom.btnGameMode.title = sandbox
+      ? 'Mode Sandbox: kas Rp 999.999.999, semua upgrade terbuka. Klik untuk pindah ke Karir.'
+      : 'Mode Karir: progres normal. Klik untuk pindah ke Sandbox.';
+    dom.btnGameMode.setAttribute('aria-label', `Mode ${sandbox ? 'Sandbox' : 'Karir'}. Klik untuk ganti mode.`);
+  }
+  dom.btnTitleCareer?.classList.toggle('is-active', !sandbox);
+  dom.btnTitleSandbox?.classList.toggle('is-active', sandbox);
+  dom.btnTitleCareer?.setAttribute('aria-pressed', String(!sandbox));
+  dom.btnTitleSandbox?.setAttribute('aria-pressed', String(sandbox));
+  if (dom.titleModeNote) {
+    dom.titleModeNote.textContent = sandbox
+      ? 'Sandbox: kas melimpah, semua part & upgrade terbuka. Save terpisah dari Karir.'
+      : 'Karir: mulai dari ruko kosong dan bangun warnet dari nol. Save terpisah dari Sandbox.';
+  }
+  if (dom.btnContinue) {
+    dom.btnContinue.textContent = sandbox ? '💾 Lanjutkan Save Sandbox' : '💾 Lanjutkan Save Karir';
+    dom.btnContinue.disabled = !hasSavedGame();
+  }
+}
+
+function refreshSkipNightUi() {
+  if (!dom.btnSkipNight) return;
+  const minutes = Number(state.gameTimeMinutes) || 0;
+  const customers = state.stations.some((station) => stationIsActive(station) && station.customer);
+  const trouble = Boolean(warnet?.hasTrouble?.());
+  let reason = '';
+  if (mode === 'workbench') reason = 'Keluar dari Meja Rakit dulu.';
+  else if (minutes < 18 * 60) reason = 'Skip malam tersedia mulai pukul 18:00.';
+  else if (customers) reason = 'Masih ada pelanggan bermain.';
+  else if (trouble) reason = 'Selesaikan maling atau pelanggan rusuh dulu.';
+  dom.btnSkipNight.disabled = Boolean(reason);
+  dom.btnSkipNight.title = reason || 'Lewati malam: tutup buku 00:00 lalu buka 07:00.';
+}
+
+function skipNight() {
+  if (!started || mode !== 'floor') {
+    toast('Skip malam hanya bisa dari lantai warnet.', 'bad');
+    return;
+  }
+  const minutes = Number(state.gameTimeMinutes) || 0;
+  if (minutes < 18 * 60) {
+    toast('🌇 Skip malam baru bisa setelah pukul 18:00.', 'bad');
+    audio.play('error');
+    return;
+  }
+  if (state.stations.some((station) => stationIsActive(station) && station.customer)) {
+    toast('🧑‍🤝‍🧑 Masih ada pelanggan bermain. Tunggu sesi selesai.', 'bad');
+    audio.play('error');
+    return;
+  }
+  if (warnet?.hasTrouble?.()) {
+    toast('🚨 Selesaikan maling atau pelanggan rusuh dulu.', 'bad');
+    audio.play('error');
+    return;
+  }
+  if (warnet) {
+    warnet.chaosEvents = [];
+    warnet.setStatus?.('Pagi baru. Warnet siap dibuka.');
+  }
+  const report = skipToMorning();
+  lastCostWarnDay = state.day;
+  showDayRecap(report.summary);
+  refreshHud();
+  saveGame();
+  audio.play('bell');
+  toast(`🌅 Malam dilewati. Hari ${report.day} • ${report.dayName} dibuka 07:00.`, '');
+}
+
+function changeGameMode(next) {
+  const result = switchGameMode(next);
+  if (!result.changed) return;
+  lastCostWarnDay = 0;
+  if (warnet) {
+    warnet.chaosEvents = [];
+    warnet.spawnTimer = 2.5;
+  }
+  resetRuntime('');
+  refreshModeUi();
+  refreshHud();
+  audio.play('bell');
+  toast(result.mode === 'sandbox'
+    ? '🧪 Mode Sandbox aktif. Kas melimpah, semua part & upgrade terbuka.'
+    : '🎮 Mode Karir aktif. Save Karir kamu aman dan terpisah.', '');
 }
 
 function showDayRecap(summary) {
@@ -257,6 +355,7 @@ function refreshHud() {
   refreshTournamentUi();
   refreshFloorSwitch();
   refreshTimeSpeedUi();
+  refreshSkipNightUi();
 }
 
 function refreshSound() {
@@ -1067,28 +1166,32 @@ function renderManage() {
 function renderStaff() {
   if (!dom.staffGrid) return;
   dom.staffGrid.innerHTML = STAFF_TYPES.map((type) => {
-    const hired = Boolean(state.staff[type.id]);
+    const count = staffCount(type.id);
+    const hired = count > 0;
     return `
       <article class="staff-item ${hired ? 'is-hired' : ''}">
         <span class="staff-emoji" aria-hidden="true">${type.emoji}</span>
         <div class="staff-copy">
-          <h3>${type.name}</h3>
+          <h3>${type.name} <span class="staff-count">${count} bekerja</span></h3>
           <p>${type.desc}</p>
           <div class="staff-meta">
             <span>Rekrut ${formatRupiah(type.fee)}</span>
-            <span>Gaji ${formatRupiah(type.wage)}/hari</span>
+            <span>Gaji ${formatRupiah(type.wage)}/hari/orang</span>
+            ${hired ? `<span>Total ${formatRupiah(count * type.wage)}/hari</span>` : ''}
           </div>
         </div>
-        <button class="btn ${hired ? 'btn-soft' : 'btn-mint'}" type="button" data-staff="${type.id}">
-          ${hired ? 'Berhentikan' : 'Rekrut'}
-        </button>
+        <div class="staff-actions">
+          <button class="btn btn-mint" type="button" data-staff-hire="${type.id}">+ Rekrut</button>
+          <button class="btn btn-soft" type="button" data-staff-fire="${type.id}" ${hired ? '' : 'disabled'}>−</button>
+        </div>
       </article>`;
   }).join('');
   const wages = dailyWages();
+  const total = STAFF_TYPES.reduce((sum, type) => sum + staffCount(type.id), 0);
   if (dom.staffNote) {
     dom.staffNote.textContent = wages
-      ? `Total gaji harian ${formatRupiah(wages)} dipotong otomatis saat hari berganti.`
-      : 'Belum ada karyawan. Rekrut untuk otomatisasi ringan.';
+      ? `${total} karyawan aktif. Total gaji ${formatRupiah(wages)} dipotong otomatis saat hari berganti.`
+      : 'Belum ada karyawan. Rekrut Kasir, Operator, atau Security sesuai kebutuhan.';
   }
 }
 
@@ -1269,6 +1372,7 @@ function finishLoading() {
   setLoading(100, 'Ruko siap dibuka.');
   if (dom.btnNewGame) dom.btnNewGame.disabled = false;
   if (dom.btnContinue) dom.btnContinue.disabled = !hasSavedGame();
+  refreshModeUi();
   dom.titleScreen?.classList.add('is-ready');
 }
 
@@ -1347,7 +1451,9 @@ function enterGame(reset) {
     resetGame();
     ensureBuildOrders();
     resetRuntime('Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.');
-    toast('🏚️ Ruko kosong siap. Mulai dari Rp 15.000.000!', 'cash');
+    toast(getGameMode() === 'sandbox'
+      ? '🧪 Sandbox siap. Kas Rp 999.999.999, semua part & upgrade terbuka!'
+      : '🏚️ Ruko kosong siap. Mulai dari Rp 15.000.000!', 'cash');
   } else {
     resetRuntime('');
     toast(`💾 Save dimuat. ${gameClockLabel()} · ${formatRupiah(state.cash)}.`, 'cash');
@@ -1402,6 +1508,19 @@ dom.btnSound?.addEventListener('click', () => {
 dom.btnCallCustomer?.addEventListener('click', callCustomer);
 dom.btnCleanAll?.addEventListener('click', cleanLight);
 dom.btnCloseDay?.addEventListener('click', closeShopEarly);
+dom.btnSkipNight?.addEventListener('click', skipNight);
+dom.btnGameMode?.addEventListener('click', () => {
+  if (!started) return;
+  changeGameMode(getGameMode() === 'sandbox' ? 'career' : 'sandbox');
+});
+dom.btnTitleCareer?.addEventListener('click', () => {
+  if (getGameMode() === 'career') return;
+  changeGameMode('career');
+});
+dom.btnTitleSandbox?.addEventListener('click', () => {
+  if (getGameMode() === 'sandbox') return;
+  changeGameMode('sandbox');
+});
 dom.btnNewGame?.addEventListener('click', () => enterGame(true));
 dom.btnContinue?.addEventListener('click', () => enterGame(false));
 dom.btnHideUi?.addEventListener('click', toggleUi);
@@ -1523,10 +1642,15 @@ dom.staffModal?.addEventListener('click', (event) => {
     dom.staffModal.hidden = true;
     return;
   }
-  const button = event.target.closest('[data-staff]');
-  if (!button || button.disabled) return;
-  const id = button.dataset.staff;
-  applyStaffResult(state.staff[id] ? fireStaff(id) : hireStaff(id));
+  const hire = event.target.closest('[data-staff-hire]');
+  if (hire && !hire.disabled) {
+    applyStaffResult(hireStaff(hire.dataset.staffHire));
+    return;
+  }
+  const fire = event.target.closest('[data-staff-fire]');
+  if (fire && !fire.disabled) {
+    applyStaffResult(fireStaff(fire.dataset.staffFire));
+  }
 });
 
 dom.helpModal?.addEventListener('click', (event) => {
@@ -1534,7 +1658,7 @@ dom.helpModal?.addEventListener('click', (event) => {
 });
 
 dom.btnSaveExport?.addEventListener('click', () => {
-  const raw = localStorage.getItem('warnet_sim_save_v3');
+  const raw = localStorage.getItem(getSaveKey());
   if (!raw) {
     toast('Belum ada save untuk dibackup.', 'bad');
     return;
@@ -1542,7 +1666,7 @@ dom.btnSaveExport?.addEventListener('click', () => {
   const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `warnet-hari-${state.day}.json`;
+  link.download = `warnet-${getGameMode()}-hari-${state.day}.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   toast('💾 Backup save diunduh.', 'good');
@@ -1560,7 +1684,7 @@ dom.saveImportFile?.addEventListener('change', async () => {
       throw new Error('format');
     }
     if (!window.confirm('Muat backup? Progres warnet saat ini akan diganti.')) return;
-    localStorage.setItem('warnet_sim_save_v3', JSON.stringify(save));
+    localStorage.setItem(getSaveKey(), JSON.stringify(save));
     window.location.reload();
   } catch {
     toast('File backup tidak valid.', 'bad');
@@ -1653,6 +1777,7 @@ renderShop();
 renderFurniture();
 renderManage();
 renderStaff();
+refreshModeUi();
 startLoading();
 
 function frame(now) {

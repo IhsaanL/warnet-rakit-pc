@@ -1,7 +1,29 @@
 /* Game economy, warnet stations, furniture, inventory, customer jobs, persistence. */
-const SAVE_KEY = 'warnet_sim_save_v3';
+const MODE_KEY = 'warnet_game_mode';
+const SAVE_KEYS = {
+  career: 'warnet_sim_save_v3',
+  sandbox: 'warnet_sim_save_v3_sandbox',
+};
 const SAVE_VERSION = 3;
 const GRAPHICS_KEY = 'warnet_graphics_quality';
+
+function readGameMode() {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'sandbox' ? 'sandbox' : 'career';
+  } catch {
+    return 'career';
+  }
+}
+
+let gameMode = readGameMode();
+
+export function getGameMode() {
+  return gameMode;
+}
+
+export function getSaveKey(mode = gameMode) {
+  return SAVE_KEYS[mode] || SAVE_KEYS.career;
+}
 const GRAPHICS_LEVELS = ['low', 'medium', 'high'];
 const ROOM_UPGRADE_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs', 'snack', 'ups'];
 const DECOR_KEYS = ['ac', 'fan', 'rug', 'poster', 'neon', 'chairs'];
@@ -51,7 +73,7 @@ export const BASE_PRICES = {
 
 /* Cash ledger categories. Extra "Lain" buckets only appear for uncategorized flows. */
 export const LEDGER_INCOME_CATEGORIES = ['Billing Sewa PC', 'Jasa Servis PC', 'Denda Pelanggan'];
-export const LEDGER_EXPENSE_CATEGORIES = ['Tagihan Listrik', 'Belanja Sparepart', 'Kerugian Maling/Kabur'];
+export const LEDGER_EXPENSE_CATEGORIES = ['Gaji Karyawan', 'Tagihan Listrik', 'Belanja Sparepart', 'Kerugian Maling/Kabur'];
 export const LEDGER_LIMIT = 50;
 const DAY_REPORT_LIMIT = 7;
 
@@ -158,16 +180,16 @@ export const HARDWARE_ITEMS = [
 
 export const STAFF_TYPES = [
   {
-    id: 'operator', emoji: '🧑‍💼', name: 'Kasir & Pelayan', fee: 450000, wage: 60000,
-    desc: 'Otomatis mengantar Mie Instan dan Es Teh. Pelanggan jadi lebih sabar menunggu.',
+    id: 'kasir', emoji: '🧑‍💼', name: 'Kasir', fee: 450000, wage: 60000,
+    desc: 'Menagih pembayaran, mengantar pesanan, dan mencegat pelanggan yang kabur tanpa bayar.',
   },
   {
-    id: 'technician', emoji: '🧑‍🔧', name: 'Teknisi Junior', fee: 600000, wage: 80000,
-    desc: 'Otomatis reboot Wi-Fi putus, colok kabel LAN longgar, dan bersihkan debu ringan.',
+    id: 'operator', emoji: '🧹', name: 'Operator', fee: 600000, wage: 80000,
+    desc: 'Membersihkan bilik kotor, menyemprot debu PC, dan menjaga cooling tetap prima.',
   },
   {
-    id: 'senior', emoji: '🧑‍🔧', name: 'Teknisi Senior', fee: 2400000, wage: 160000,
-    desc: 'Servis semua kerusakan hardware dalam 10 detik. Memakai kas spare part, pesanan rakit tetap manual.',
+    id: 'security', emoji: '💂', name: 'Security', fee: 700000, wage: 90000,
+    desc: 'Mencegat maling dan menenangkan pelanggan rusuh sebelum rugi membesar.',
   },
 ];
 
@@ -418,6 +440,7 @@ function makeStations() {
     customRig: false,
     caseFan: false,
     condition: 0,
+    dirt: 0,
     faults: [],
     customer: null,
     minutes: 0,
@@ -426,9 +449,24 @@ function makeStations() {
   }));
 }
 
-export function defaultState() {
-  return {
+function applySandboxUnlocks(fresh) {
+  fresh.cash = 999999999;
+  fresh.upgrades = Object.fromEntries(ROOM_UPGRADE_KEYS.map((key) => [key, true]));
+  fresh.expansions = { side: true, floor2: true };
+  fresh.router = { owned: true, online: true, drops: 0 };
+  fresh.maxPowerWatts = POWER_STEPS[POWER_STEPS.length - 1].watts;
+  const stock = 5;
+  fresh.inventory = {
+    customRig: stock, caseFan: stock, aio240: stock, aio360: stock,
+    gpuTriple: stock, nvmeHeatsink: stock, ddr5Rgb: stock, psuGold: stock,
+    ...Object.fromEntries(HARDWARE_ITEMS.map((part) => [part.id, stock])),
+  };
+}
+
+export function defaultState(mode = gameMode) {
+  const fresh = {
     version: SAVE_VERSION,
+    gameMode: mode,
     cash: 15000000,
     reputation: 3,
     day: 1,
@@ -440,7 +478,7 @@ export function defaultState() {
     buildsDone: 0,
     warnetName: 'Warnet Cozy',
     pricing: { ...BASE_PRICES },
-    staff: { operator: false, technician: false, senior: false },
+    staff: { kasir: 0, operator: 0, security: 0 },
     decorOff: {},
     expansions: { side: false, floor2: false },
     stations: makeStations(),
@@ -462,6 +500,8 @@ export function defaultState() {
     activeOrderId: null,
     savedAt: Date.now(),
   };
+  if (mode === 'sandbox') applySandboxUnlocks(fresh);
+  return fresh;
 }
 
 function normalizeLedger(raw) {
@@ -611,9 +651,26 @@ export function financeSummary() {
 
 export const state = loadGame();
 
-export function hasSavedGame() {
+function normalizeStaff(raw, fresh) {
+  const next = { ...fresh };
+  if (!raw || typeof raw !== 'object') return next;
+  const numeric = ['kasir', 'operator', 'security'].some((role) => typeof raw[role] === 'number');
+  if (numeric) {
+    ['kasir', 'operator', 'security'].forEach((role) => {
+      next[role] = Math.max(0, Math.min(20, Math.round(Number(raw[role]) || 0)));
+    });
+    return next;
+  }
+  // Legacy v3 saves stored one hire per role as booleans.
+  if (raw.operator) next.kasir += 1;
+  if (raw.technician) next.operator += 1;
+  if (raw.senior) next.operator += 2;
+  return next;
+}
+
+export function hasSavedGame(mode = gameMode) {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(getSaveKey(mode));
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     return Boolean(parsed && parsed.version === SAVE_VERSION);
@@ -622,19 +679,20 @@ export function hasSavedGame() {
   }
 }
 
-function loadGame() {
+function loadGame(mode = gameMode) {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return defaultState();
+    const raw = localStorage.getItem(getSaveKey(mode));
+    if (!raw) return defaultState(mode);
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== SAVE_VERSION) return defaultState();
-    const fresh = defaultState();
+    if (!parsed || parsed.version !== SAVE_VERSION) return defaultState(mode);
+    const fresh = defaultState(mode);
     const merged = { ...fresh, ...parsed };
+    merged.gameMode = mode;
     merged.router = { ...fresh.router, ...(parsed.router || {}) };
     merged.upgrades = { ...fresh.upgrades, ...(parsed.upgrades || {}) };
     merged.inventory = { ...fresh.inventory, ...(parsed.inventory || {}) };
     merged.pricing = { ...fresh.pricing, ...(parsed.pricing || {}) };
-    merged.staff = { ...fresh.staff, ...(parsed.staff || {}) };
+    merged.staff = normalizeStaff(parsed.staff, fresh.staff);
     merged.decorOff = { ...fresh.decorOff, ...(parsed.decorOff || {}) };
     merged.expansions = { ...fresh.expansions, ...(parsed.expansions || {}) };
     merged.tournament = { ...fresh.tournament };
@@ -668,6 +726,7 @@ function loadGame() {
       next.minutes = Number(saved.minutes) || 0;
       next.income = Number(saved.income) || 0;
       next.condition = Number(saved.condition) || 0;
+      next.dirt = Math.max(0, Math.min(100, Number(saved.dirt) || 0));
       if (!next.hasPC) {
         next.customer = null;
         next.faults = [];
@@ -702,21 +761,35 @@ function loadGame() {
     return merged;
   } catch (error) {
     console.warn('Save tidak bisa dimuat, mulai baru.', error);
-    return defaultState();
+    return defaultState(mode);
   }
 }
 
 export function saveGame() {
   try {
     state.savedAt = Date.now();
-    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    state.gameMode = gameMode;
+    localStorage.setItem(getSaveKey(), JSON.stringify(state));
   } catch (error) {
     console.warn('Save gagal disimpan.', error);
   }
 }
 
+export function switchGameMode(nextMode) {
+  const mode = nextMode === 'sandbox' ? 'sandbox' : 'career';
+  if (mode === gameMode) return { ok: true, mode, changed: false };
+  saveGame();
+  gameMode = mode;
+  try { localStorage.setItem(MODE_KEY, mode); } catch { /* storage may be blocked */ }
+  const loaded = loadGame(mode);
+  Object.keys(state).forEach((key) => delete state[key]);
+  Object.assign(state, loaded);
+  saveGame();
+  return { ok: true, mode, changed: true };
+}
+
 export function resetGame() {
-  try { localStorage.removeItem(SAVE_KEY); } catch { /* storage may be blocked */ }
+  try { localStorage.removeItem(getSaveKey()); } catch { /* storage may be blocked */ }
   const fresh = defaultState();
   Object.keys(state).forEach((key) => delete state[key]);
   Object.assign(state, fresh);
@@ -1219,27 +1292,33 @@ export function toggleDecor(key) {
   };
 }
 
+export function staffCount(role) {
+  return Math.max(0, Math.round(Number(state.staff?.[role]) || 0));
+}
+
 export function dailyWages() {
-  return STAFF_TYPES.reduce((sum, type) => (state.staff[type.id] ? sum + type.wage : sum), 0);
+  return STAFF_TYPES.reduce((sum, type) => sum + staffCount(type.id) * type.wage, 0);
 }
 
 export function hireStaff(staffId) {
   const type = STAFF_TYPES.find((entry) => entry.id === staffId);
   if (!type) return { ok: false, message: 'Karyawan tidak ditemukan.' };
-  if (state.staff[staffId]) return { ok: false, message: `${type.name} sudah bekerja di sini.` };
   if (state.cash < type.fee) return { ok: false, message: 'Uang belum cukup untuk biaya rekrut.' };
   spendCash(type.fee, { category: 'Pengeluaran Lain', description: `Rekrut ${type.name}` });
-  state.staff[staffId] = true;
+  state.staff[staffId] = staffCount(staffId) + 1;
   saveGame();
-  return { ok: true, message: `${type.name} resmi bergabung. Gaji ${formatRupiah(type.wage)}/hari.` };
+  return {
+    ok: true,
+    message: `${type.name} #${state.staff[staffId]} bergabung. Gaji ${formatRupiah(type.wage)}/hari per orang.`,
+  };
 }
 
 export function fireStaff(staffId) {
   const type = STAFF_TYPES.find((entry) => entry.id === staffId);
-  if (!type || !state.staff[staffId]) return { ok: false, message: 'Karyawan ini belum bekerja.' };
-  state.staff[staffId] = false;
+  if (!type || staffCount(staffId) <= 0) return { ok: false, message: 'Karyawan ini belum bekerja.' };
+  state.staff[staffId] = staffCount(staffId) - 1;
   saveGame();
-  return { ok: true, message: `${type.name} berhenti bekerja.` };
+  return { ok: true, message: `Satu ${type.name} berhenti bekerja.` };
 }
 
 export function buyShopItem(itemId) {
@@ -1351,7 +1430,7 @@ function completeDay() {
   const bonus = state.reputation >= 4 ? 900 : 450;
   addCash(bonus, { category: 'Pemasukan Lain', description: `Bonus reputasi hari ${summaryDay}` });
   const wages = dailyWages();
-  if (wages > 0) addCash(-wages, { category: 'Pengeluaran Lain', description: `Gaji karyawan hari ${summaryDay}` });
+  if (wages > 0) addCash(-wages, { category: 'Gaji Karyawan', description: `Gaji karyawan hari ${summaryDay}` });
   const power = dailyElectricityBill();
   addCash(-power, { category: 'Tagihan Listrik', description: `Listrik hari ${summaryDay}` });
   const snapshot = financeSummary();
@@ -1400,6 +1479,14 @@ export function advanceGameClock(dt, speed = 1) {
 export function nextDay() {
   state.gameTimeMinutes = 0;
   return completeDay();
+}
+
+/* Night skip: close the day at 00:00 (wages + electricity) then open at 07:00. */
+export function skipToMorning() {
+  const report = completeDay();
+  state.gameTimeMinutes = 7 * 60;
+  saveGame();
+  return report;
 }
 
 /* 60-second high-load esports event. Unlocks once the ruko has been expanded. */
