@@ -6,6 +6,10 @@ const SAVE_KEYS = {
 };
 const SAVE_VERSION = 3;
 const GRAPHICS_KEY = 'warnet_graphics_quality';
+const OFFLINE_MIN_MS = 5 * 60 * 1000;
+const OFFLINE_MAX_MS = 4 * 60 * 60 * 1000;
+const OFFLINE_PASSIVE_RATE = 0.2;
+export const OFFLINE_MAX_SECONDS = OFFLINE_MAX_MS / 1000;
 
 function readGameMode() {
   try {
@@ -70,6 +74,9 @@ export const BASE_PRICES = {
   mie: 1500,
   teh: 800,
 };
+
+export const ELECTRICITY_TARIFF = 2000;
+export const OPERATING_HOURS = 12;
 
 /* Cash ledger categories. Extra "Lain" buckets only appear for uncategorized flows. */
 export const LEDGER_INCOME_CATEGORIES = ['Billing Sewa PC', 'Jasa Servis PC', 'Denda Pelanggan'];
@@ -174,7 +181,7 @@ export const HARDWARE_ITEMS = [
   { id: 'psu-650-bronze', cat: 'PSU', tier: 'mid', name: '650W 80+ Bronze Modular', price: 950000, stats: 'Modular · 650W · 15W' },
   { id: 'psu-750-gold', cat: 'PSU', tier: 'high', name: '750W 80+ Gold Modular', price: 1450000, stats: 'Modular · 750W · 18W' },
   { id: 'cooler-stock', cat: 'Cooler', tier: 'budget', name: 'Boxed Stock Cooler', price: 180000, stats: 'Round low-profile · 4W · perf 8' },
-  { id: 'cooler-tower', cat: 'Cooler', tier: 'mid', name: 'Tower Heatsink 4-Pipe', price: 480000, stats: '120mm fan · 5W · perf 18' },
+  { id: 'cooler-tower', cat: 'Cooler', tier: 'mid', name: 'Tower Heatsink Dual-Pipe', price: 480000, stats: '120mm fan · 5W · perf 18' },
   { id: 'cooler-aio360', cat: 'Cooler', tier: 'high', name: 'AIO 360mm ARGB', price: 1650000, stats: '3-fan radiator · 10W · perf 30' },
 ];
 
@@ -498,6 +505,8 @@ export function defaultState(mode = gameMode) {
     finance: createFinance(1),
     buildOrders: BUILD_TEMPLATES.slice(0, 3).map((order) => ({ ...order, payout: buildPayoutFor(order) })),
     activeOrderId: null,
+    offlineReport: null,
+    lastActiveTimestamp: Date.now(),
     savedAt: Date.now(),
   };
   if (mode === 'sandbox') applySandboxUnlocks(fresh);
@@ -651,6 +660,99 @@ export function financeSummary() {
 
 export const state = loadGame();
 
+function formatDurationLabel(ms) {
+  const totalMinutes = Math.max(1, Math.round(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours <= 0) return `${minutes} menit`;
+  return minutes > 0 ? `${hours} jam ${minutes} menit` : `${hours} jam`;
+}
+
+function offlineHourlyRate(gameState, station) {
+  const tier = station.tier === 'vip' ? 'vip' : 'reguler';
+  const configured = Number(gameState.pricing?.[tier]) || BASE_PRICES[tier];
+  const perfBonus = Math.round(stationHardware(station).performanceScore * 7);
+  let base = configured + perfBonus + (station.caseFan ? 350 : 0);
+  if (station.customRig) base = Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
+  return base;
+}
+
+function offlineWatts(gameState) {
+  let watts = 110;
+  gameState.stations.forEach((station) => {
+    if (!station.owned || !station.hasPC) return;
+    watts += 60 + stationHardware(station).wattage + (station.caseFan ? 12 : 0);
+  });
+  const decorOn = (key) => Boolean(gameState.upgrades?.[key]) && !gameState.decorOff?.[key];
+  if (decorOn('ac')) watts += 420;
+  if (decorOn('fan')) watts += 55;
+  if (decorOn('neon')) watts += 70;
+  if (decorOn('snack')) watts += 175;
+  if (gameState.router?.owned) watts += 18;
+  return watts;
+}
+
+function offlineDailyWages(gameState) {
+  return STAFF_TYPES.reduce((sum, type) => {
+    const count = Math.max(0, Math.round(Number(gameState.staff?.[type.id]) || 0));
+    return sum + count * type.wage;
+  }, 0);
+}
+
+/* Career-only offline accrual: ~20% passive rate, capped at 4h, no chaos penalties, net >= 0. */
+function simulateOffline(merged, elapsedMs, now) {
+  const creditedMs = Math.min(elapsedMs, OFFLINE_MAX_MS);
+  const hours = creditedMs / 3600000;
+  const active = merged.stations.filter((station) => station.owned && station.hasPC);
+  const brokenBooths = active.filter((station) => Array.isArray(station.faults) && station.faults.length).length;
+  const kasir = Math.max(0, Math.round(Number(merged.staff?.kasir) || 0));
+  const operator = Math.max(0, Math.round(Number(merged.staff?.operator) || 0));
+  const grossHourly = active.reduce((sum, station) => sum + offlineHourlyRate(merged, station), 0);
+  // Kasir retains more billing; Operator keeps booths efficient even when some PCs are faulted.
+  const kasirBoost = 1 + Math.min(3, kasir) * 0.08;
+  const efficiency = Math.max(0.5, Math.min(1.15, 1 - brokenBooths * 0.08 + Math.min(3, operator) * 0.05));
+  const revenue = Math.round(grossHourly * hours * OFFLINE_PASSIVE_RATE * kasirBoost * efficiency);
+  const electricity = Math.round((offlineWatts(merged) / 1000) * hours * ELECTRICITY_TARIFF * 0.5);
+  const wages = Math.round(offlineDailyWages(merged) * (hours / OPERATING_HOURS));
+  const totalExpenses = electricity + wages;
+  const net = Math.max(0, Math.round(revenue - totalExpenses));
+  const report = {
+    at: now,
+    awayMs: elapsedMs,
+    creditedMs,
+    capped: elapsedMs > OFFLINE_MAX_MS,
+    hours: Math.round(hours * 100) / 100,
+    awayLabel: formatDurationLabel(elapsedMs),
+    creditedLabel: formatDurationLabel(creditedMs),
+    activePcs: active.length,
+    kasirBoostPct: Math.round((kasirBoost - 1) * 100),
+    operatorEfficiencyPct: Math.round(efficiency * 100),
+    revenue,
+    expenses: { total: totalExpenses, electricity, wages },
+    net,
+  };
+  if (net > 0) {
+    merged.cash = Math.max(0, (Number(merged.cash) || 0) + net);
+    merged.totalEarned = (Number(merged.totalEarned) || 0) + net;
+    const entry = {
+      at: now,
+      day: merged.day,
+      time: formatGameClock(merged.gameTimeMinutes),
+      category: 'Billing Sewa PC',
+      description: `Pendapatan pasif offline · ${report.creditedLabel}`,
+      amount: net,
+    };
+    merged.ledger = [entry, ...(Array.isArray(merged.ledger) ? merged.ledger : [])].slice(0, LEDGER_LIMIT);
+    if (merged.finance && typeof merged.finance === 'object') {
+      merged.finance.totalIncome += net;
+      merged.finance.dayIncome += net;
+      merged.finance.incomeByCategory['Billing Sewa PC'] =
+        (merged.finance.incomeByCategory['Billing Sewa PC'] || 0) + net;
+    }
+  }
+  return report;
+}
+
 function normalizeStaff(raw, fresh) {
   const next = { ...fresh };
   if (!raw || typeof raw !== 'object') return next;
@@ -758,6 +860,18 @@ function loadGame(mode = gameMode) {
       });
       if (merged.router.owned) merged.router.online = true;
     }
+    const now = Date.now();
+    const lastActive = Number(parsed.lastActiveTimestamp ?? parsed.savedAt);
+    merged.lastActiveTimestamp = Number.isFinite(lastActive) && lastActive > 0 ? lastActive : now;
+    merged.offlineReport = null;
+    if (mode === 'career') {
+      const elapsed = now - merged.lastActiveTimestamp;
+      if (elapsed >= OFFLINE_MIN_MS) {
+        merged.offlineReport = simulateOffline(merged, elapsed, now);
+      }
+    }
+    merged.lastActiveTimestamp = now;
+    merged.savedAt = now;
     return merged;
   } catch (error) {
     console.warn('Save tidak bisa dimuat, mulai baru.', error);
@@ -768,6 +882,7 @@ function loadGame(mode = gameMode) {
 export function saveGame() {
   try {
     state.savedAt = Date.now();
+    if (gameMode === 'career') state.lastActiveTimestamp = Date.now();
     state.gameMode = gameMode;
     localStorage.setItem(getSaveKey(), JSON.stringify(state));
   } catch (error) {
@@ -931,10 +1046,6 @@ export function hourlyRate(station) {
   if (station.customRig) base = Math.round(base * (station.tier === 'vip' ? 2 : 1.25));
   return base;
 }
-
-/* Commercial tariff, 12 operating hours per in-game day. */
-export const ELECTRICITY_TARIFF = 2000;
-export const OPERATING_HOURS = 12;
 
 export function decorVisible(key) {
   return Boolean(state.upgrades[key]) && !state.decorOff?.[key];

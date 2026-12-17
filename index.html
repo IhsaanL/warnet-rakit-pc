@@ -102,6 +102,7 @@
       <button id="btn-graphics" class="btn btn-chip" type="button" aria-label="Kualitas grafik" title="Kualitas grafik"><span class="chip-ico" aria-hidden="true">🎛️</span><span class="chip-label" id="graphics-label">Grafik: Med</span></button>
       <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
       <button id="btn-game-mode" class="btn btn-chip mode-chip" type="button" aria-label="Mode Karir. Klik untuk ganti mode." title="Ganti Mode Karir / Sandbox">🎮 Karir</button>
+      <button id="btn-changelog" class="btn btn-chip" type="button" aria-label="Update Log" title="Update Log"><span class="chip-ico" aria-hidden="true">📜</span><span class="chip-label">Update Log</span></button>
       <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
     </nav>
   </header>
@@ -387,7 +388,9 @@
         <article><h3>🔧 Meja Rakit 3D</h3><p>Pilih alat lalu klik komponen yang berkedip. Drag kiri memutar kamera, klik kanan menggeser, scroll zoom. Tombol kamera cepat dan dobel klik komponen membantu melihat bagian yang sempit.</p></article>
         <article><h3>🕒 Waktu &amp; Hari</h3><p>Jam berjalan otomatis dari 08:00 sampai tengah malam. Tekan tombol 1x/2x atau tombol T untuk mempercepat; waktu berhenti saat kamu di Meja Rakit. Hari kerja ramai sore, akhir pekan ramai sampai malam. Saat 23:45 muncul peringatan biaya; pukul 00:00 listrik dan gaji dipotong lalu laporan harian muncul. Tombol <strong>Skip Malam → Pagi</strong> aktif mulai 18:00 dan melompat ke 07:00 esok hari, tapi terkunci saat masih ada pelanggan bermain atau maling/rusuh belum selesai. Tombol Tutup Warung tetap tersedia.</p></article>
         <article><h3>🧪 Mode Karir vs Sandbox</h3><p>Ganti mode di layar judul atau tombol mode di topbar. Karir memakai save normal; Sandbox memakai save terpisah dengan kas Rp 999.999.999, semua part &amp; upgrade terbuka, serta ekspansi ruko langsung aktif. Progres Karir tidak pernah tertimpa Sandbox.</p></article>
-        <article><h3>⌨️ Shortcut</h3><p><strong>T</strong> ganti kecepatan waktu 1x/2x, <strong>H</strong> sembunyikan atau tampilkan UI, <strong>Esc</strong> tutup panel dan modal.</p></article>
+        <article><h3>🌙 Progres Offline (Karir)</h3><p>Saat save Karir dibuka kembali setelah minimal 5 menit, warnet menghasilkan pendapatan pasif sekitar 20% dari PC aktif. Kasir menahan billing, Operator menjaga efisiensi. Akumulasi dibatasi 4 jam, tanpa penalti maling/rusuh, dan laba bersih minimal Rp 0. Laporan muncul sekali dan tercatat di WarnetOS · Keuangan. Mode Sandbox tidak menghitung progres offline.</p></article>
+        <article><h3>📜 Update Log</h3><p>Tombol <strong>Update Log</strong> di topbar membuka riwayat versi terbaru beserta fitur utamanya.</p></article>
+        <article><h3>⌨️ Shortcut &amp; Kamera</h3><p><strong>W/A/S/D</strong> geser kamera lantai, scroll untuk zoom, drag untuk pan, dobel klik komponen di Meja Rakit untuk fokus kamera. <strong>T</strong> ganti kecepatan waktu 1x/2x, <strong>H</strong> sembunyikan atau tampilkan UI, <strong>Esc</strong> tutup panel dan modal.</p></article>
         <article><h3>💾 Progres</h3><p>Game tersimpan otomatis di browser dengan kunci save terpisah untuk Karir dan Sandbox. Refresh tidak menghapus warnetmu. Tombol Unduh Backup menyimpan file JSON; Muat Backup memulihkannya ke mode yang sedang aktif. Save v3 baru dipakai; save lama dari versi sebelumnya diabaikan.</p></article>
       </div>
       <div class="save-tools">
@@ -418,6 +421,63 @@
       <p class="modal-sub">Kabel putus! Sambungkan tiap twisted pair ke pin RJ45 yang warnanya cocok.</p>
       <div id="lan-board" class="lan-board"></div>
       <p id="lan-note" class="shop-note" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <div id="offline-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="offline-title">
+    <div class="modal-card offline-card">
+      <button id="btn-offline-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup laporan offline">✕</button>
+      <h2 id="offline-title">🌙 Laporan Selama Offline</h2>
+      <p id="offline-sub" class="modal-sub"></p>
+      <div id="offline-body" class="offline-body"></div>
+      <button id="btn-offline-ok" class="btn btn-mint offline-ok" type="button">Siap, Lanjut Main</button>
+    </div>
+  </div>
+
+  <div id="changelog-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="changelog-title">
+    <div class="modal-card changelog-card">
+      <button id="btn-changelog-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup Update Log">✕</button>
+      <h2 id="changelog-title">📜 Update Log</h2>
+      <p class="modal-sub">Riwayat versi &amp; fitur terbaru. Detail lengkap ada di CHANGELOG.md.</p>
+      <div class="changelog-list">
+        <article class="changelog-entry is-latest">
+          <header><strong>v1.4.0</strong><span>17 Des 2026</span></header>
+          <ul>
+            <li>Bentuk 3D part per tier makin jelas: cooler stock bulat / tower dual-pipe / AIO 360, GPU 1–3 fan + backplate ventilasi &amp; RGB tipis, RAM bare / bersirip / diffuser RGB, PSU matte / modular recessed + kabel braided.</li>
+            <li>Progres offline khusus Karir: ≥5 menit, pasif 20% dari PC aktif, boost Kasir &amp; efisiensi Operator, cap 4 jam, tanpa penalti maling/rusuh, net ≥ Rp 0, laporan modal + ledger Keuangan.</li>
+            <li>Tombol &amp; modal Update Log, README, kontrol pan kamera WASD.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
+          <header><strong>v1.3.0</strong><span>17 Des 2026</span></header>
+          <ul>
+            <li>Karyawan multi-peran: Kasir, Operator, Security dengan gaji harian &amp; ledger Gaji Karyawan.</li>
+            <li>Skip Malam anti-spam: aktif mulai 18:00, terkunci saat ada pelanggan atau maling/rusuh.</li>
+            <li>Mode Karir &amp; Sandbox dengan save terpisah.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
+          <header><strong>v1.2.0</strong><span>10 Des 2026</span></header>
+          <ul>
+            <li>Siklus siang-malam, kalender HUD, rekap tutup hari, riwayat 7 hari, dan rollup mingguan.</li>
+            <li>Backup/import save JSON, pintasan T &amp; H, laporan keuangan lebih rapi.</li>
+            <li>Luar ruko diperluas dengan trotoar, lampu jalan, dan langit malam.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
+          <header><strong>v1.1.0</strong><span>7–8 Des 2026</span></header>
+          <ul>
+            <li>WarnetOS kasir, monitor bench live, perbaikan software TechOS, dan ledger kas.</li>
+            <li>Hardware bertingkat, chaos event, kamera bebas, lantai 2, grafik scaler, dan karyawan senior.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
+          <header><strong>v1.0.0</strong><span>29 Nov 2026</span></header>
+          <ul>
+            <li>Rilis awal: warnet isometrik, rakit &amp; servis PC 3D, sistem listrik/MCB, dan minigame servis.</li>
+          </ul>
+        </article>
+      </div>
     </div>
   </div>
 

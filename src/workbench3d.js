@@ -54,7 +54,7 @@ const MOBO = {
 const INSTALL = {
   cpu: new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.465, CASE_ORIGIN.z - 0.27),
   ram: new THREE.Vector3(CASE_ORIGIN.x + 0.17, 1.38, CASE_ORIGIN.z - 0.24),
-  cooler: new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.468, CASE_ORIGIN.z - 0.2),
+  cooler: new THREE.Vector3(CASE_ORIGIN.x + 0.02, 1.468, CASE_ORIGIN.z - 0.21),
   gpu: new THREE.Vector3(CASE_ORIGIN.x - 0.01, 1.22, CASE_ORIGIN.z - 0.18),
   psu: new THREE.Vector3(CASE_ORIGIN.x, 1.015, CASE_ORIGIN.z - 0.05),
   cable: new THREE.Vector3(CASE_ORIGIN.x - 0.21, 1.31, CASE_ORIGIN.z - 0.35),
@@ -1353,21 +1353,22 @@ export class Workbench3D {
     const slotMat = this.mat(HW.slot, { roughness: 0.58, metalness: 0.2 });
     this.ramSlotMeshes = [];
     for (let i = 0; i < 2; i += 1) {
+      const slotX = 0.17 + i * 0.038;
       const slot = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.25, 0.018), slotMat);
-      slot.position.set(0.16 + i * 0.045, 0.02, 0.055);
+      slot.position.set(slotX, 0.02, 0.055);
       mobo.add(slot);
       this.ramSlotMeshes.push(slot);
       const clipTop = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.018, 0.018), this.mat(0x141618, { roughness: 0.55 }));
-      clipTop.position.set(0.16 + i * 0.045, 0.15, 0.055);
+      clipTop.position.set(slotX, 0.15, 0.055);
       mobo.add(clipTop);
       const clipBottom = clipTop.clone();
       clipBottom.position.y = -0.11;
       mobo.add(clipBottom);
     }
-    // PCIe slots
+    // PCIe slots. Top slot y matches the GPU install height so the card seats flush.
     for (let i = 0; i < 2; i += 1) {
       const pcie = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.018, 0.02), slotMat);
-      pcie.position.set(-0.01, -0.08 - i * 0.07, 0.06);
+      pcie.position.set(-0.01, -0.13 - i * 0.07, 0.06);
       mobo.add(pcie);
       if (i === 0) this.pcieSlot = pcie;
     }
@@ -1504,68 +1505,97 @@ export class Workbench3D {
     this.root.add(group);
     this.addPickable(group, 'cooler');
 
-    const tower = new THREE.Group();
-    group.add(tower);
-    this.coolerTower = tower;
-    // tall finned tower heatsink + side fan (high tier)
-    const baseMat = this.mat(HW.steel, { metalness: 0.62, roughness: 0.3 });
-    this.rounded(tower, 0.17, 0.025, 0.12, 0, 0.01, 0, baseMat, 0.008, 2);
-    const pipeMat = this.mat(HW.copper, { metalness: 0.7, roughness: 0.24 });
-    for (let i = 0; i < 4; i += 1) {
-      const pipe = this.cylinder(tower, 0.008, 0.008, 0.2, -0.06 + i * 0.04, 0.12, -0.02, pipeMat, 8);
-      pipe.rotation.z = 0.015;
-    }
-    const finMat = this.mat(HW.brushed, { metalness: 0.55, roughness: 0.32 });
-    for (let i = 0; i < 11; i += 1) {
-      this.rounded(tower, 0.27, 0.009, 0.16, 0, 0.06 + i * 0.016, 0.0, finMat, 0.003, 1);
-    }
-    const shroud = this.mat(HW.softBlack, { roughness: 0.6, metalness: 0.18 });
-    this.rounded(tower, 0.28, 0.21, 0.025, 0, 0.15, 0.09, shroud, 0.008, 2);
-    const fan = this.makeFan(0.17, HW.fanFrame);
-    fan.position.set(0, 0.15, 0.115);
-    tower.add(fan);
-    this.coolerTowerFan = fan;
-    this.rounded(tower, 0.28, 0.02, 0.17, 0, 0.275, 0.0, shroud, 0.008, 2);
-
-    // low-profile round stock cooler (budget)
+    // 1) Budget: round low-profile stock cooler with radial extruded fins + circular fan.
     const stock = new THREE.Group();
     group.add(stock);
     this.coolerStock = stock;
-    const stockBase = this.cylinder(stock, 0.11, 0.11, 0.022, 0, 0.012, 0, this.mat(HW.steel, { metalness: 0.58, roughness: 0.34 }), 24);
+    const stockMetal = this.mat(HW.steel, { metalness: 0.55, roughness: 0.38 });
+    const stockBase = this.cylinder(stock, 0.11, 0.11, 0.02, 0, 0.012, 0, stockMetal, 28);
     stockBase.castShadow = true;
-    for (let i = 0; i < 16; i += 1) {
-      const a = (i / 16) * Math.PI * 2;
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.07), finMat);
-      fin.position.set(Math.cos(a) * 0.082, 0.05, Math.sin(a) * 0.082);
+    for (let i = 0; i < 18; i += 1) {
+      const a = (i / 18) * Math.PI * 2;
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.048, 0.062), stockMetal);
+      fin.position.set(Math.cos(a) * 0.074, 0.046, Math.sin(a) * 0.074);
       fin.rotation.y = -a;
+      fin.castShadow = true;
       stock.add(fin);
     }
-    const stockFan = this.makeFan(0.19, HW.fanFrame);
-    stockFan.rotation.x = -Math.PI / 2;
-    stockFan.position.set(0, 0.1, 0);
+    const stockShroudMat = this.mat(HW.softBlack, { roughness: 0.55, metalness: 0.16 });
+    const stockRing = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.013, 10, 30), stockShroudMat);
+    stockRing.rotation.x = Math.PI / 2;
+    stockRing.position.y = 0.077;
+    stock.add(stockRing);
+    const stockHub = this.cylinder(stock, 0.03, 0.03, 0.016, 0, 0.081, 0, stockShroudMat, 16);
+    stockHub.castShadow = true;
+    this.cylinder(stock, 0.018, 0.024, 0.06, 0, 0.05, 0, stockMetal, 12);
+    const stockFan = new THREE.Group();
+    const stockRotor = new THREE.Group();
+    stockRotor.rotation.x = -Math.PI / 2;
+    stockRotor.position.y = 0.081;
+    const stockBladeMat = this.mat(HW.fanBlade, { roughness: 0.58, metalness: 0.08 });
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.018, 0.004), stockBladeMat);
+      blade.position.set(Math.cos(a) * 0.043, Math.sin(a) * 0.043, 0.006);
+      blade.rotation.z = a;
+      stockRotor.add(blade);
+    }
+    const stockFanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.008, 14), stockMetal);
+    stockFanHub.rotation.x = Math.PI / 2;
+    stockFanHub.position.z = 0.006;
+    stockRotor.add(stockFanHub);
+    stockFan.add(stockRotor);
+    stockFan.userData.rotor = stockRotor;
+    stockFan.userData.speed = 0;
     stock.add(stockFan);
     this.coolerStockFan = stockFan;
-    const stockCap = this.cylinder(stock, 0.04, 0.04, 0.012, 0, 0.09, 0, this.mat(HW.softBlack, { roughness: 0.5 }), 16);
-    stockCap.castShadow = true;
+    this.fanRotors.push(stockFan);
     stock.visible = false;
 
+    // 2) Mid: tall finned tower heatsink with dual copper heatpipes + 120mm side fan.
+    const tower = new THREE.Group();
+    group.add(tower);
+    this.coolerTower = tower;
+    const towerBaseMat = this.mat(HW.steel, { metalness: 0.62, roughness: 0.3 });
+    this.rounded(tower, 0.17, 0.025, 0.12, 0, 0.01, 0, towerBaseMat, 0.008, 2);
+    const pipeMat = this.mat(HW.copper, { metalness: 0.72, roughness: 0.24 });
+    [-0.042, 0.042].forEach((x) => {
+      const pipe = this.cylinder(tower, 0.012, 0.012, 0.245, x, 0.145, -0.01, pipeMat, 10);
+      pipe.castShadow = true;
+    });
+    const finMat = this.mat(HW.brushed, { metalness: 0.55, roughness: 0.32 });
+    for (let i = 0; i < 17; i += 1) {
+      this.rounded(tower, 0.25, 0.008, 0.16, 0, 0.055 + i * 0.013, 0, finMat, 0.0025, 1);
+    }
+    const towerShroud = this.mat(HW.softBlack, { roughness: 0.6, metalness: 0.18 });
+    // Top cap sits flush on the top fin stack.
+    this.rounded(tower, 0.27, 0.018, 0.17, 0, 0.276, 0, towerShroud, 0.006, 2);
+    // Fan frame back touches the front face of the fin stack (z = 0.08).
+    const towerFan = this.makeFan(0.17, HW.fanFrame);
+    towerFan.position.set(0, 0.16, 0.091);
+    tower.add(towerFan);
+    this.coolerTowerFan = towerFan;
+
+    // 3) High: AIO with pump block flush on CPU, curved sleeved tubes, top radiator + 3 fans.
     const aio = new THREE.Group();
     group.add(aio);
     this.coolerAIO = aio;
     const pumpMat = this.mat(HW.softBlack, { roughness: 0.48, metalness: 0.24 });
-    const pump = this.cylinder(aio, 0.065, 0.065, 0.05, 0, 0.04, 0.015, pumpMat, 24);
+    const pump = this.cylinder(aio, 0.065, 0.065, 0.06, 0, 0, -0.018, pumpMat, 24);
     pump.rotation.x = Math.PI / 2;
-    const pumpFace = this.cylinder(aio, 0.048, 0.048, 0.012, 0, 0.04, 0.044, this.mat(0x1b1e21, { roughness: 0.3, emissive: 0x5b3a8c, emissiveIntensity: 0.45 }), 24);
+    pump.castShadow = true;
+    const pumpFace = this.cylinder(aio, 0.048, 0.048, 0.01, 0, 0, 0.014, this.mat(0x1b1e21, { roughness: 0.3, emissive: 0x5b3a8c, emissiveIntensity: 0.45 }), 24);
     pumpFace.rotation.x = Math.PI / 2;
     const pumpRing = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.006, 8, 32), new THREE.MeshBasicMaterial({ color: 0xb98cff, toneMapped: false }));
-    pumpRing.position.set(0, 0.04, 0.051);
+    pumpRing.position.set(0, 0, 0.02);
     aio.add(pumpRing);
     this.aioPump = pumpRing;
-    // 360mm finned radiator
-    this.rounded(aio, 0.56, 0.045, 0.14, 0, 0.29, -0.03, this.mat(HW.gunmetal, { roughness: 0.42, metalness: 0.42 }), 0.012, 2);
-    for (let i = 0; i < 14; i += 1) {
-      this.rounded(aio, 0.5, 0.006, 0.016, 0, 0.292 + ((i % 4) * 0.008), -0.08 + i * 0.007,
-        this.mat(HW.steelDark, { roughness: 0.45, metalness: 0.42 }), 0.002, 1);
+    // 360mm radiator mounted in the case roof.
+    const radiatorMat = this.mat(HW.gunmetal, { roughness: 0.42, metalness: 0.42 });
+    this.rounded(aio, 0.56, 0.045, 0.14, 0, 0.29, -0.03, radiatorMat, 0.012, 2);
+    for (let i = 0; i < 13; i += 1) {
+      this.rounded(aio, 0.006, 0.03, 0.012, -0.24 + i * 0.04, 0.29, 0.041,
+        this.mat(HW.steelDark, { roughness: 0.45, metalness: 0.42 }), 0.0015, 1);
     }
     for (let i = 0; i < 3; i += 1) {
       const fin = this.makeFan(0.12, HW.fanFrame);
@@ -1573,14 +1603,14 @@ export class Workbench3D {
       fin.position.set(-0.18 + i * 0.18, 0.322, -0.03);
       aio.add(fin);
     }
-    // Black sleeved soft tubes.
+    // Black sleeved soft tubes: start inside pump housing, end inside radiator.
     const tubeMat = this.mat(0x16191b, { roughness: 0.72, metalness: 0.08 });
     for (let i = 0; i < 2; i += 1) {
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.045 + i * 0.09, 0.04, 0.045),
-        new THREE.Vector3(-0.13 + i * 0.04, 0.13, 0.1),
-        new THREE.Vector3(-0.16 + i * 0.1, 0.24, 0.06),
-        new THREE.Vector3(-0.12 + i * 0.16, 0.29, -0.03),
+        new THREE.Vector3(-0.036 + i * 0.072, 0.046, -0.006),
+        new THREE.Vector3(-0.11 + i * 0.062, 0.125, 0.05),
+        new THREE.Vector3(-0.17 + i * 0.075, 0.225, 0.02),
+        new THREE.Vector3(-0.2 + i * 0.045, 0.285, -0.02),
       ], false, 'catmullrom', 0.4);
       const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.016, 7, false), tubeMat);
       tube.castShadow = true;
@@ -1606,31 +1636,61 @@ export class Workbench3D {
         const stick = new THREE.Group();
         stick.position.x = i * 0.038;
         const bare = tier === 'budget';
-        const pcb = this.rounded(stick, 0.012, 0.225, 0.038, 0, 0, 0,
-          this.mat(bare ? 0x24503d : HW.pcbBlack, { roughness: 0.6, metalness: 0.06 }), 0.003, 1);
+        const pcbMat = this.mat(bare ? 0x2c6b4c : HW.pcbBlack, { roughness: bare ? 0.7 : 0.6, metalness: 0.06 });
+        const pcb = this.rounded(stick, 0.012, 0.225, 0.038, 0, 0, 0, pcbMat, 0.003, 1);
         pcb.castShadow = true;
-        if (!bare) {
-          const heatColor = tier === 'high' ? HW.gunmetal : HW.brushed;
-          const heat = this.rounded(stick, 0.026, 0.17, 0.044, 0, 0.025, 0.004,
-            this.mat(heatColor, { roughness: 0.32, metalness: 0.58 }), 0.004, 2);
-          heat.castShadow = true;
-          if (tier === 'high') {
-            const diffuser = new THREE.Mesh(
-              new THREE.BoxGeometry(0.016, 0.15, 0.006),
-              new THREE.MeshBasicMaterial({ color: i % 2 ? 0xb98cff : 0x6ee7d4, toneMapped: false }),
-            );
-            diffuser.position.set(0, 0.03, 0.03);
-            stick.add(diffuser);
-          } else {
-            // Brushed aluminium spreader ridges.
-            for (let f = 0; f < 4; f += 1) {
-              const fin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.01),
-                this.mat(HW.steelDark, { metalness: 0.6, roughness: 0.32 }));
-              fin.position.set(0, -0.03 + f * 0.045, 0.028);
-              stick.add(fin);
-            }
+
+        if (bare) {
+          // Bare flat green PCB: exposed memory ICs and no heatspreader.
+          const chipMat = this.mat(0x14171a, { roughness: 0.52, metalness: 0.08 });
+          for (let c = 0; c < 4; c += 1) {
+            [-1, 1].forEach((side) => {
+              const chip = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.03, 0.004), chipMat);
+              chip.position.set(0, -0.06 + c * 0.042, side * 0.020);
+              stick.add(chip);
+            });
           }
+          const spd = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.014, 0.003), this.mat(0xd7d2c2, { roughness: 0.8 }));
+          spd.position.set(0, 0.078, 0.020);
+          stick.add(spd);
+        } else if (tier === 'mid') {
+          // Angled brushed-aluminium heatsink with chevron ridges and slanted cap.
+          const heatMat = this.mat(HW.brushed, { roughness: 0.3, metalness: 0.62 });
+          const heat = this.rounded(stick, 0.026, 0.165, 0.044, 0, 0.02, 0.004, heatMat, 0.004, 2);
+          heat.castShadow = true;
+          const cap = this.rounded(stick, 0.03, 0.024, 0.046, 0, 0.106, 0.003, heatMat, 0.004, 2);
+          cap.rotation.z = 0.32;
+          cap.castShadow = true;
+          for (let row = 0; row < 3; row += 1) {
+            const y = 0.06 - row * 0.036;
+            [-1, 1].forEach((side) => {
+              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.005, 0.006),
+                this.mat(HW.steelDark, { metalness: 0.6, roughness: 0.32 }));
+              rib.position.set(side * 0.006, y, 0.027);
+              rib.rotation.z = -side * 0.55;
+              stick.add(rib);
+            });
+          }
+        } else {
+          // Tall finned gunmetal heatsink + glowing RGB diffuser and top light bar.
+          const coreMat = this.mat(HW.gunmetal, { roughness: 0.38, metalness: 0.5 });
+          const core = this.rounded(stick, 0.028, 0.21, 0.044, 0, 0, 0, coreMat, 0.004, 2);
+          core.castShadow = true;
+          const finMat = this.mat(HW.steelDark, { roughness: 0.32, metalness: 0.62 });
+          for (let f = 0; f < 11; f += 1) {
+            const fin = this.rounded(stick, 0.036, 0.008, 0.058, 0, -0.095 + f * 0.019, 0, finMat, 0.002, 1);
+            fin.castShadow = true;
+          }
+          const glowColor = i % 2 ? 0xb98cff : 0x6ee7d4;
+          const glowMat = new THREE.MeshBasicMaterial({ color: glowColor, toneMapped: false });
+          const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.058), glowMat);
+          topBar.position.set(0, 0.111, 0);
+          stick.add(topBar);
+          const diffuser = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.17, 0.006), glowMat);
+          diffuser.position.set(0, 0, 0.031);
+          stick.add(diffuser);
         }
+
         const gold = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.04), this.mat(HW.gold, { metalness: 0.7, roughness: 0.25 }));
         gold.position.set(0, -0.126, 0.004);
         stick.add(gold);
@@ -1638,7 +1698,6 @@ export class Workbench3D {
         tab.position.set(0, 0.11, 0.004);
         stick.add(tab);
         kit.add(stick);
-        this.ramSticks.push(stick);
       }
       kit.userData.tier = tier;
       return kit;
@@ -1678,7 +1737,16 @@ export class Workbench3D {
           fin.rotation.z = tier === 'high' ? (i ? -0.22 : 0.22) : 0;
         });
       }
-      this.rounded(v, length + 0.02, 0.016, 0.25, 0, -0.031, 0.002, this.mat(0x181b1e, { roughness: 0.56, metalness: 0.46 }), 0.012, 2);
+      this.rounded(v, length + 0.02, 0.016, 0.25, 0, -0.031, 0.002, this.mat(tier === 'high' ? 0x202529 : 0x181b1e, { roughness: 0.56, metalness: 0.46 }), 0.012, 2);
+      if (tier === 'high') {
+        // Ventilated backplate: dark cutout slots across the exposed underside.
+        const ventMat = new THREE.MeshBasicMaterial({ color: 0x07090a });
+        for (let i = 0; i < 7; i += 1) {
+          const vent = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.003, 0.15), ventMat);
+          vent.position.set(-length / 2 + 0.1 + i * 0.06, -0.0395, 0.002);
+          v.add(vent);
+        }
+      }
       const spacing = length / (fanCount + 0.4);
       const startX = -((fanCount - 1) * spacing) / 2;
       for (let i = 0; i < fanCount; i += 1) {
@@ -1694,8 +1762,9 @@ export class Workbench3D {
         rgb.position.set(0, 0.038, 0.119);
         v.add(rgb);
         this.gpuRgb = rgb;
-        const rgbEdge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.2), rgbMat.clone());
-        rgbEdge.position.set(length / 2 + 0.002, 0.02, 0.0);
+        // Subtle glowing RGB edge along the bottom lip of the shroud.
+        const rgbEdge = new THREE.Mesh(new THREE.BoxGeometry(length - 0.02, 0.005, 0.005), rgbMat.clone());
+        rgbEdge.position.set(0, -0.019, 0.126);
         v.add(rgbEdge);
         this.gpuRgbEdge = rgbEdge;
       }
@@ -1739,10 +1808,13 @@ export class Workbench3D {
       const v = new THREE.Group();
       group.add(v);
       const high = tier === 'high';
-      const bodyColor = high ? 0x22262a : tier === 'mid' ? 0x2b3033 : 0x34393d;
+      const bodyColor = high ? 0x22262a : tier === 'mid' ? 0x2b3033 : 0x7a8287;
       const grilleColor = high ? 0x0f1113 : 0x1a1d20;
+      // Budget is plain matte steel; premium units use a darker coated finish.
       this.rounded(v, 0.35, 0.16, 0.27, 0, 0, 0,
-        this.mat(bodyColor, { roughness: 0.42, metalness: 0.42 }), 0.018, 2);
+        modular
+          ? this.mat(bodyColor, { roughness: 0.42, metalness: 0.42 })
+          : this.mat(bodyColor, { roughness: 0.88, metalness: 0.18 }), 0.018, 2);
       this.rounded(v, 0.33, 0.12, 0.24, 0, 0.017, 0.005,
         this.mat(grilleColor, { roughness: 0.62, metalness: 0.24 }), 0.016, 2);
       // wire fan grille with a visible dark fan behind it
@@ -1766,23 +1838,44 @@ export class Workbench3D {
       this.psuFan = fan;
       const ports = [];
       if (modular) {
-        // labeled modular port array flush on the front face
+        // labeled modular port array with recessed sockets flush on the front face
         const label = this.makeTextSprite('MODULAR', '#f2c94c', '#15181a');
         label.scale.set(0.11, 0.028, 1);
         label.position.set(-0.09, 0.045, 0.139);
         v.add(label);
+        const bezelMat = this.mat(0x3a4045, { roughness: 0.5, metalness: 0.35 });
+        const cavityMat = this.mat(HW.black, { roughness: 0.7, metalness: 0.12 });
         for (let i = 0; i < 6; i += 1) {
-          const port = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.045, 0.012),
-            this.mat(HW.black, { roughness: 0.55 }));
-          port.position.set(-0.13 + i * 0.052, -0.015, 0.14);
+          const px = -0.13 + i * 0.052;
+          const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.056, 0.008), bezelMat);
+          bezel.position.set(px, -0.015, 0.135);
+          v.add(bezel);
+          // Socket cavity sits slightly deeper than the bezel so it reads recessed.
+          const port = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.043, 0.01), cavityMat);
+          port.position.set(px, -0.015, 0.132);
           port.castShadow = true;
           v.add(port);
           ports.push(port);
           const decal = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.006, 0.002),
             new THREE.MeshBasicMaterial({ color: i < 2 ? 0xd8b24a : i < 4 ? 0x9aa3a9 : 0x6f787e }));
-          decal.position.set(-0.13 + i * 0.052, -0.048, 0.145);
+          decal.position.set(px, -0.048, 0.137);
           v.add(decal);
         }
+        // Braided black cable bundles running from the first two sockets under the housing.
+        const braidMat = this.mat(0x141719, { roughness: 0.92, metalness: 0.05 });
+        [-0.13, -0.078].forEach((px) => {
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(px, -0.015, 0.132),
+            new THREE.Vector3(px, -0.015, 0.168),
+            new THREE.Vector3(px, -0.05, 0.176),
+            new THREE.Vector3(px, -0.078, 0.15),
+            new THREE.Vector3(px, -0.08, 0.07),
+            new THREE.Vector3(px, -0.08, -0.06),
+          ], false, 'catmullrom', 0.35);
+          const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.014, 7, false), braidMat);
+          cable.castShadow = true;
+          v.add(cable);
+        });
         const accent = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.01, 0.004),
           new THREE.MeshBasicMaterial({ color: high ? 0xc9a227 : 0x6f787e }));
         accent.position.set(0, 0.062, 0.139);

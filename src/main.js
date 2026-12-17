@@ -91,6 +91,14 @@ const dom = {
   staffGrid: $('staff-grid'),
   staffNote: $('staff-note'),
   helpModal: $('help-modal'),
+  changelogModal: $('changelog-modal'),
+  offlineModal: $('offline-modal'),
+  offlineSub: $('offline-sub'),
+  offlineBody: $('offline-body'),
+  btnChangelog: $('btn-changelog'),
+  btnChangelogClose: $('btn-changelog-close'),
+  btnOfflineClose: $('btn-offline-close'),
+  btnOfflineOk: $('btn-offline-ok'),
   titleScreen: $('title-screen'),
   loadingBar: $('loading-bar'),
   loadingPercent: $('loading-percent'),
@@ -245,6 +253,7 @@ function changeGameMode(next) {
   toast(result.mode === 'sandbox'
     ? '🧪 Mode Sandbox aktif. Kas melimpah, semua part & upgrade terbuka.'
     : '🎮 Mode Karir aktif. Save Karir kamu aman dan terpisah.', '');
+  if (result.mode === 'career') showOfflineReport();
 }
 
 function showDayRecap(summary) {
@@ -448,7 +457,7 @@ function startTournamentEvent() {
 
 /* ---------------- modals ---------------- */
 function closeModals() {
-  [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal].forEach((modal) => {
+  [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal, dom.changelogModal, dom.offlineModal].forEach((modal) => {
     if (modal) modal.hidden = true;
   });
 }
@@ -457,6 +466,45 @@ function openModal(modal) {
   closeModals();
   if (dom.stationPanel) dom.stationPanel.hidden = true;
   if (modal) modal.hidden = false;
+}
+
+function openChangelog() {
+  openModal(dom.changelogModal);
+  audio.play('click');
+}
+
+function showOfflineReport() {
+  const report = state.offlineReport;
+  if (!report || !dom.offlineModal || getGameMode() !== 'career') return;
+  if (dom.offlineSub) {
+    dom.offlineSub.textContent = report.capped
+      ? `Kamu pergi ${report.awayLabel}. Akumulasi dibatasi maksimal 4 jam (${report.creditedLabel}).`
+      : `Kamu pergi ${report.awayLabel}. Warnet tetap berjalan pasif.`;
+  }
+  if (dom.offlineBody) {
+    dom.offlineBody.innerHTML = `
+      ${report.capped ? '<p class="offline-capped">⏳ Waktu offline lebih dari 4 jam — pendapatan dihitung hanya untuk 4 jam pertama.</p>' : ''}
+      <div class="offline-stats">
+        <div><span>Durasi pergi</span><strong>${report.awayLabel}</strong></div>
+        <div><span>Waktu dihitung</span><strong>${report.creditedLabel}</strong></div>
+        <div><span>PC aktif</span><strong>${report.activePcs}</strong></div>
+        <div><span>Efisiensi</span><strong>${report.operatorEfficiencyPct}%</strong></div>
+      </div>
+      <div class="offline-rows">
+        <div class="offline-row"><span>Pemasukan pasif (20%${report.kasirBoostPct > 0 ? ` + Kasir ${report.kasirBoostPct}%` : ''})</span><strong class="in">+${formatRupiah(report.revenue)}</strong></div>
+        <div class="offline-row"><span>Listrik</span><strong class="out">-${formatRupiah(report.expenses.electricity)}</strong></div>
+        <div class="offline-row"><span>Gaji karyawan</span><strong class="out">-${formatRupiah(report.expenses.wages)}</strong></div>
+        <div class="offline-row offline-net"><span>Laba bersih</span><strong class="in">+${formatRupiah(report.net)}</strong></div>
+      </div>
+      ${report.net > 0
+        ? `<p class="offline-foot">Laba bersih sudah ditambahkan ke kas dan tercatat di WarnetOS · Keuangan.</p>`
+        : `<p class="offline-foot">Tidak ada laba bersih positif (biaya menutup pemasukan). Kas tidak berkurang.</p>`}
+      <p class="offline-foot muted">Tanpa penalti maling, pelanggan rusuh, atau tagihan mendadak saat offline.</p>`;
+  }
+  openModal(dom.offlineModal);
+  state.offlineReport = null;
+  saveGame();
+  audio.play('cash');
 }
 
 function openJobs() {
@@ -1463,6 +1511,7 @@ function enterGame(reset) {
   hideTitle();
   audio.play('bell');
   maybeWarnClosing();
+  if (!reset) showOfflineReport();
 }
 
 /* ---------------- hide UI ---------------- */
@@ -1499,6 +1548,16 @@ dom.btnFloor1?.addEventListener('click', () => switchFloor(1));
 dom.btnFloor2?.addEventListener('click', () => switchFloor(2));
 dom.btnTournament?.addEventListener('click', startTournamentEvent);
 dom.btnHelp?.addEventListener('click', openHelp);
+dom.btnChangelog?.addEventListener('click', openChangelog);
+dom.btnChangelogClose?.addEventListener('click', () => { dom.changelogModal.hidden = true; });
+dom.btnOfflineClose?.addEventListener('click', () => { dom.offlineModal.hidden = true; });
+dom.btnOfflineOk?.addEventListener('click', () => { dom.offlineModal.hidden = true; });
+dom.changelogModal?.addEventListener('click', (event) => {
+  if (event.target === dom.changelogModal) dom.changelogModal.hidden = true;
+});
+dom.offlineModal?.addEventListener('click', (event) => {
+  if (event.target === dom.offlineModal) dom.offlineModal.hidden = true;
+});
 dom.btnSound?.addEventListener('click', () => {
   audio.init();
   const enabled = audio.toggle();
@@ -1714,10 +1773,11 @@ dom.btnPost?.addEventListener('click', () => workbench?.runPost());
 dom.btnBenchmark?.addEventListener('click', () => workbench?.runBenchmark());
 dom.btnExit?.addEventListener('click', () => closeWorkbench());
 
+const panKeys = new Set();
 window.addEventListener('keydown', (event) => {
   const typing = event.target?.tagName === 'INPUT' || event.target?.tagName === 'TEXTAREA' || event.target?.isContentEditable;
   if (!started || typing || event.ctrlKey || event.metaKey || event.altKey) return;
-  const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal]
+  const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal, dom.changelogModal, dom.offlineModal]
     .some((modal) => modal && !modal.hidden);
   if (event.key === 'h' || event.key === 'H') {
     if (modalOpen) return;
@@ -1731,6 +1791,10 @@ window.addEventListener('keydown', (event) => {
     toggleTimeSpeed();
     return;
   }
+  if (!modalOpen && mode === 'floor' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
+    panKeys.add(event.code);
+    return;
+  }
   if (event.key !== 'Escape') return;
   if (powerGame.isOpen()) { powerGame.close(true); return; }
   if (lanGame.isOpen()) { lanGame.close(true); return; }
@@ -1741,8 +1805,12 @@ window.addEventListener('keydown', (event) => {
   if (!dom.manageModal.hidden) { dom.manageModal.hidden = true; return; }
   if (!dom.staffModal.hidden) { dom.staffModal.hidden = true; return; }
   if (!dom.helpModal.hidden) { dom.helpModal.hidden = true; return; }
+  if (!dom.changelogModal.hidden) { dom.changelogModal.hidden = true; return; }
+  if (!dom.offlineModal.hidden) { dom.offlineModal.hidden = true; return; }
   if (!dom.stationPanel.hidden) dom.stationPanel.hidden = true;
 });
+window.addEventListener('keyup', (event) => { panKeys.delete(event.code); });
+window.addEventListener('blur', () => { panKeys.clear(); });
 
 /* ---------------- boot ---------------- */
 ensureBuildOrders();
@@ -1784,6 +1852,16 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   if (started && mode === 'floor' && warnet) {
+    if (panKeys.size) {
+      const panStep = 460 * dt;
+      let dx = 0;
+      let dy = 0;
+      if (panKeys.has('KeyA')) dx += panStep;
+      if (panKeys.has('KeyD')) dx -= panStep;
+      if (panKeys.has('KeyW')) dy += panStep;
+      if (panKeys.has('KeyS')) dy -= panStep;
+      if (dx || dy) warnet.panBy(dx, dy);
+    }
     const speed = timeSpeed;
     warnet.update(dt * speed);
     warnet.render(now);
