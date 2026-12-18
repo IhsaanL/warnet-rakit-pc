@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#fff4dc" />
+  <meta name="theme-color" content="#163849" />
   <meta name="description" content="Warnet & Rakit PC Simulator — kelola warnet cozy dan rakit PC 3D." />
   <title>Warnet &amp; Rakit PC Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🖥️%3C/text%3E%3C/svg%3E" />
@@ -22,15 +22,11 @@
 </head>
 <body>
   <div id="title-screen" class="title-screen" role="dialog" aria-modal="true" aria-labelledby="title-heading">
-    <div class="title-sun" aria-hidden="true"></div>
-    <div class="title-cloud cloud-a" aria-hidden="true"></div>
-    <div class="title-cloud cloud-b" aria-hidden="true"></div>
-    <div class="title-cloud cloud-c" aria-hidden="true"></div>
     <div class="title-card">
-      <div class="title-logo" aria-hidden="true">🖥️</div>
-      <p class="title-eyebrow">Cozy Business Simulator</p>
+      <div class="title-logo" aria-hidden="true"><svg class="ico"><use href="./icons.svg#logo"/></svg></div>
+      <p class="title-eyebrow">Edisi Pantai Tropis</p>
       <h1 id="title-heading">Warnet &amp; Rakit PC</h1>
-      <p class="title-sub">Mulai dari ruko kosong. Servis PC, beli meja, pasang rig, lalu bangun warnet impian sampai 6 bilik VIP.</p>
+      <p class="title-sub">Buka warnet di tepi pantai. Rakit PC pertama, layani pelanggan, lalu bangun lantai VIP milikmu.</p>
       <div class="title-loading">
         <div class="title-loading-head">
           <span id="loading-status">Menyiapkan ruko kosong…</span>
@@ -46,10 +42,10 @@
       </div>
       <p id="title-mode-note" class="title-mode-note">Karir: mulai dari ruko kosong dan bangun warnet dari nol. Save terpisah dari Sandbox.</p>
       <div class="title-actions">
-        <button id="btn-new-game" class="btn btn-orange title-btn" type="button" disabled>🏚️ Mulai dari 0 (New Game)</button>
+        <button id="btn-new-game" class="btn btn-orange title-btn" type="button" disabled>Mulai Game Baru</button>
         <button id="btn-continue-save" class="btn btn-mint title-btn" type="button" disabled>💾 Lanjutkan Save Karir</button>
       </div>
-      <p class="title-foot">💾 Auto-save browser · 🪑 Toko furnitur · 🔧 Rakit PC 3D</p>
+      <p class="title-foot">Progres tersimpan otomatis di browser ini.</p>
     </div>
   </div>
 
@@ -440,6 +436,13 @@
       <p class="modal-sub">Riwayat versi &amp; fitur terbaru. Detail lengkap ada di CHANGELOG.md.</p>
       <div class="changelog-list">
         <article class="changelog-entry is-latest">
+          <header><strong>v1.6.0</strong><span>18 Des 2026</span></header>
+          <ul>
+            <li>Tema Pantai Tropis dengan ombak, perahu layar, jalan pesisir, dan teras kayu.</li>
+            <li>Papan nama retro, motif matahari terbenam, dan pencahayaan malam baru. Jam dinding mengikuti waktu permainan.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
           <header><strong>v1.5.0</strong><span>18 Des 2026</span></header>
           <ul>
             <li>YouTuber dan streamer punya durasi, kebutuhan, serta bonus berbeda. Klik label pelanggan untuk melihat detailnya.</li>

@@ -1,6 +1,6 @@
 # Warnet & Rakit PC Simulator
 
-Game simulasi bisnis warnet cozy berbasis browser: mulai dari ruko kosong, servis PC, rakit PC 3D, pasang bilik, rekrut karyawan, dan bangun warnet sampai lantai 2 VIP. Proyek ini murni HTML, CSS, dan ES Modules tanpa langkah build.
+Game simulasi bisnis warnet bertema pantai tropis. Mulai dari ruko kosong di tepi laut, servis PC, rakit PC 3D, pasang bilik, rekrut karyawan, dan bangun warnet sampai lantai 2 VIP. Proyek ini murni HTML, CSS, dan ES Modules tanpa langkah build.
 
 ## Ringkasan
 

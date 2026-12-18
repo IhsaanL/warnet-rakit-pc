@@ -8,6 +8,7 @@ import {
   trafficFactor, rowdyRisk, staffCount, customerProfile,
 } from './state.js';
 import { audio } from './audio.js';
+import { createCoast, drawCoast, drawClubWalls, drawShopDoor, drawFloorPrint } from './coast.js';
 
 const VIEW_W = 1440;
 const VIEW_H = 760;
@@ -40,8 +41,8 @@ const CASHIER = { x: 1.55, y: 6.7 };
 const SNACK = { x: 4.8, y: 7.0 };
 const ENTRANCE = { x: 10.2, y: 0.3 };
 const STAFF_HOME = {
-  kasir: { x: 1.15, y: 7.25 },
-  operator: { x: 9.55, y: 6.15 },
+  kasir: { x: 0.78, y: 4.92 },
+  operator: { x: 10.4, y: 6.15 },
   security: { x: 9.7, y: 1.25 },
 };
 
@@ -128,13 +129,13 @@ export class Warnet2D {
     this.pedTimer = rand(1.5, 4);
     this.vehicles = Array.from({ length: 6 }, (_, index) => ({
       lane: index % 2,
-      x: rand(5.5, 15),
-      speed: rand(1.15, 1.75),
+      x: 6 + index * 3.6 + rand(-1, 1),
+      speed: index % 2 ? 1.45 : 1.25,
       kind: pick(['motor', 'sedan', 'angkot']),
       color: pick(['#f2a65a', '#7fc8d8', '#e98b8b', '#9ad3a8', '#f0d178']),
     }));
     this.pedestrians = [];
-    this.cityCache = null;
+    this.coast = null;
     this.soundTimer = 2.2;
     this.steamTimer = 0;
     this.statusClock = 0;
@@ -195,6 +196,7 @@ export class Warnet2D {
 
   setFloor(floor) {
     this.floor = floor === 2 ? 2 : 1;
+    this.floaters = [];
     this.hits = [];
     this.hover = null;
     this.lastStatus = '';
@@ -921,18 +923,18 @@ export class Warnet2D {
 
   /* ---------------- street ambience ---------------- */
   updateStreet(dt) {
-    const farX = state.expansions?.side ? 17 : 14.1;
+    const farX = 31;
     this.vehicles.forEach((vehicle) => {
       const direction = vehicle.lane === 0 ? 1 : -1;
       vehicle.x += vehicle.speed * dt * direction;
-      if (vehicle.x > farX) vehicle.x = 4.8;
-      if (vehicle.x < 4.8) vehicle.x = farX;
+      if (vehicle.x > farX) vehicle.x = -12;
+      if (vehicle.x < -12) vehicle.x = farX;
     });
     this.pedTimer -= dt;
     if (this.pedTimer <= 0 && this.pedestrians.length < this.graphics.pedestrians) {
       const direction = Math.random() < 0.5 ? 1 : -1;
       this.pedestrians.push({
-        x: direction > 0 ? 4.9 : farX,
+        x: direction > 0 ? 4.9 : 20,
         y: rand(-1.9, -1.25),
         dir: direction,
         speed: rand(0.55, 0.9),
@@ -1404,7 +1406,6 @@ export class Warnet2D {
     const { scale, x: offsetX, y: offsetY } = this.screenTransform();
     if (!ctx) return;
     this.hits = [];
-    this.empty = !state.stations.some(stationIsActive);
     this.currentLight = sampleLight(state.gameTimeMinutes);
     // All full-screen layers use the same world bounds, including during pan and zoom.
     this.bounds = [-offsetX / scale - 1, -offsetY / scale - 1,
@@ -1415,8 +1416,8 @@ export class Warnet2D {
 
     this.drawSceneBase(now);
     this.drawExterior(now);
+    this.drawNightOverlay(now);
     this.drawFoundation();
-    this.drawWalls(now);
     this.drawWallDecor(now);
     this.drawFloor(now);
     this.drawRoomDecor(now);
@@ -1425,9 +1426,8 @@ export class Warnet2D {
     this.drawTrouble(now);
     this.drawStaff(now);
     this.drawAmbient(now);
-    this.drawNightOverlay(now);
+    this.drawRoomLighting();
     this.drawBlackout(now);
-    this.drawExteriorGlow(now);
     this.drawAlertsAndOrders(now);
     this.drawHoverHint(now);
 
@@ -1435,119 +1435,11 @@ export class Warnet2D {
   }
 
   drawSceneBase(now) {
-    const { ctx } = this;
-    const light = this.currentLighting();
-    const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-    sky.addColorStop(0, light.sky[0]);
-    sky.addColorStop(0.52, light.sky[1]);
-    sky.addColorStop(1, light.sky[2]);
-    ctx.fillStyle = sky;
-    ctx.fillRect(...this.bounds);
-
-    ctx.save();
-    ctx.globalAlpha = 0.22 * (1 - light.night * 0.8);
-    ctx.fillStyle = light.warm > 0.15 ? '#ffe2b8' : '#fff8df';
-    for (let i = 0; i < 7; i += 1) {
-      const x = 70 + i * 175;
-      const sway = Math.sin(now * 0.00025 + i) * 12;
-      ctx.beginPath();
-      ctx.ellipse(x + sway, 50 + (i % 3) * 26, 62, 17, -0.15, 0, Math.PI * 2);
-      ctx.fill();
+    const w = this.roomWidth();
+    if (this.coast?.roomW !== w || this.coast.quality !== this.quality) {
+      this.coast = createCoast(iso, w, this.quality);
     }
-    ctx.restore();
-
-    this.drawNightSky(light, now);
-    this.drawGroundBand(light);
-
-    if (this.floor === 2) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(116, 88, 190, .14)';
-      ctx.fillRect(...this.bounds);
-      ctx.restore();
-    }
-  }
-
-  drawNightSky(light, now) {
-    const alpha = clamp((light.night - 0.28) / 0.5, 0, 1);
-    if (alpha < 0.01) return;
-    const { ctx } = this;
-    ctx.save();
-    const moonX = 1182; const moonY = 86;
-    const halo = ctx.createRadialGradient(moonX, moonY, 10, moonX, moonY, 86);
-    halo.addColorStop(0, `rgba(255, 248, 214, ${0.38 * alpha})`);
-    halo.addColorStop(1, 'rgba(255, 244, 200, 0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath(); ctx.arc(moonX, moonY, 86, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#fff6d9';
-    ctx.beginPath(); ctx.arc(moonX, moonY, 21, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(232, 220, 176, .5)';
-    ctx.beginPath(); ctx.arc(moonX + 9, moonY - 7, 17, 0, Math.PI * 2); ctx.fill();
-    for (let i = 0; i < 44; i += 1) {
-      const x = 26 + ((i * 157) % (VIEW_W - 52));
-      const y = 14 + ((i * i * 41) % 168);
-      const twinkle = 0.35 + 0.5 * Math.abs(Math.sin(now * 0.0009 + i * 1.9));
-      ctx.globalAlpha = alpha * twinkle;
-      ctx.fillStyle = i % 8 === 0 ? '#ffe9b0' : '#e6eeff';
-      const size = i % 7 === 0 ? 2.4 : 1.5;
-      ctx.fillRect(x, y, size, size);
-    }
-    ctx.restore();
-  }
-
-  /* Wide ground apron so the shophouse sits in a neighbourhood, not a void. */
-  drawGroundBand(light) {
-    const { ctx } = this;
-    const horizon = 204;
-    const grad = ctx.createLinearGradient(0, horizon, 0, VIEW_H);
-    grad.addColorStop(0, '#c3dda9');
-    grad.addColorStop(0.45, '#d7e4ae');
-    grad.addColorStop(1, '#b2d6a2');
-    ctx.fillStyle = grad;
-    const [left, top, width, height] = this.bounds;
-    const apron = () => {
-      ctx.beginPath();
-      ctx.moveTo(left - VIEW_W, horizon + 16);
-      ctx.lineTo(-40, horizon + 16);
-      ctx.quadraticCurveTo(VIEW_W * 0.2, horizon - 10, VIEW_W * 0.44, horizon + 2);
-      ctx.quadraticCurveTo(VIEW_W * 0.68, horizon + 15, VIEW_W * 0.85, horizon + 5);
-      ctx.quadraticCurveTo(VIEW_W * 0.93, horizon - 2, VIEW_W + 40, horizon + 12);
-      ctx.lineTo(left + width + VIEW_W, horizon + 12);
-      ctx.lineTo(left + width + VIEW_W, top + height + VIEW_H);
-      ctx.lineTo(left - VIEW_W, top + height + VIEW_H);
-      ctx.closePath();
-    };
-    apron();
-    ctx.fill();
-    const night = light?.night || 0;
-    if (night > 0.02) {
-      ctx.fillStyle = `rgba(16, 24, 48, ${night * 0.34})`;
-      apron();
-      ctx.fill();
-    }
-    ctx.fillStyle = 'rgba(120, 138, 92, .16)';
-    for (let i = 0; i < 30; i += 1) {
-      const x = 18 + ((i * 241) % (VIEW_W - 36));
-      const y = horizon + 16 + ((i * 97) % 70);
-      ctx.beginPath();
-      ctx.ellipse(x, y, 9 + (i % 4) * 3, 2.4, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Small clumps of grass and flowers along the verge.
-    for (let i = 0; i < 190; i += 1) {
-      const x = (i * 347) % 2400 - 480;
-      const y = horizon + 34 + ((i * 137) % 720);
-      if (x < left || x > left + width || y > top + height) continue;
-      ctx.fillStyle = i % 4 ? '#6fa25e55' : '#fff9c0';
-      ctx.beginPath();
-      ctx.ellipse(x, y, 4, 1.7, 0.65, 0, Math.PI * 2);
-      ctx.ellipse(x + 6, y, 3, 1.5, -0.9, 0, Math.PI * 2);
-      ctx.fill();
-      if (i % 4 === 0) {
-        ctx.fillStyle = '#ffa849';
-        ctx.beginPath(); ctx.arc(x + 3, y - 3, 2.5, 0, Math.PI * 2); ctx.fill();
-      }
-    }
+    drawCoast(this.ctx, this.coast, this.bounds, now, this.currentLighting());
   }
 
   drawFoundation() {
@@ -1561,259 +1453,26 @@ export class Warnet2D {
     ctx.shadowOffsetY = 8;
     poly(ctx, [lower(a), lower(b), lower(c), iso(0, 0)], '#836640');
     ctx.restore();
-    poly(ctx, [a, b, lower(b), lower(a)], '#a96841', '#945637', 1.5);
-    poly(ctx, [b, c, lower(c), lower(b)], '#cc8b55', '#945637', 1.5);
+    poly(ctx, [a, b, lower(b), lower(a)], '#204454', '#173c48', 2);
+    poly(ctx, [b, c, lower(c), lower(b)], '#286869', '#173c48', 2);
+    ctx.strokeStyle = '#ffb365'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(a.x,a.y+6); ctx.lineTo(b.x,b.y+6); ctx.lineTo(c.x,c.y+6); ctx.stroke();
   }
 
   exteriorLampBases() {
-    return [
-      ...[5.55, 9.95, 13.55].map((x) => ({ x, y: -1.05 })),
-      { x: -1.6, y: 11.2 },
-      { x: 17.4, y: 9.0 },
-    ].map((spot) => iso(spot.x, spot.y));
+    return [2.3, 8.5, 14.8, 21.1].map(x => iso(x, -2.05));
   }
 
   drawExterior(now) {
     const { ctx } = this;
-    const p = (x, y, z = 0) => iso(x, y, z);
-
     ctx.save();
-    this.ensureCityCache();
-    if (this.cityCache) ctx.drawImage(this.cityCache, 0, 0);
-    else this.drawBackdrop(now);
-
-    // warm plaza / ground band outside the shophouse
-    poly(ctx, [p(3.0, -6.6), p(15.7, -6.6), p(15.7, 0.5), p(3.0, 0.5)], '#e9dcc6', '#c9b08e', 1.5);
-
-    // perimeter road along the acquired shophouse wing
-    if (state.expansions?.side) {
-      poly(ctx, [p(15.12, -6.6), p(18.6, -6.6), p(18.6, 9.0), p(15.12, 9.0)], '#6b7481', '#4c5560', 2);
-      ctx.save();
-      ctx.strokeStyle = '#f5e7b8';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([14, 12]);
-      const a = p(16.85, -6.2); const b = p(16.85, 8.6);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-      ctx.restore();
-      poly(ctx, [p(15.0, -6.6), p(15.28, -6.6), p(15.28, 9.0), p(15.0, 9.0)], '#e3d3b8', '#c1a986', 1);
-      this.drawStreetLamp(p(16.2, 2.4), now, 3);
-      this.drawStreetLamp(p(16.2, -4.4), now, 4);
-    }
-
-    // isometric sidewalk
-    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -0.08), p(4.3, -0.08)], '#f2e7d2', '#d3bd9c', 1.5);
-    ctx.save();
-    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -0.08), p(4.3, -0.08)], null);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(170, 138, 100, .18)';
-    ctx.lineWidth = 1;
-    for (let x = 4.5; x <= 14.3; x += 0.55) {
-      const a = p(x, -2.2); const b = p(x, -0.08);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (let y = -2.1; y <= -0.08; y += 0.5) {
-      const a = p(4.3, y); const b = p(14.3, y);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    ctx.restore();
-    // curb lip
-    poly(ctx, [p(4.3, -2.2), p(14.3, -2.2), p(14.3, -2.35), p(4.3, -2.35)], '#d7c3a3', '#b9a180', 1);
-
-    // two-lane asphalt road
-    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], '#6b7481', '#4c5560', 2);
-    ctx.save();
-    poly(ctx, [p(4.25, -2.35), p(14.35, -2.35), p(14.35, -5.25), p(4.25, -5.25)], null);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(255, 255, 255, .16)';
-    ctx.lineWidth = 1.5;
-    for (let x = 4.4; x < 14.4; x += 0.9) {
-      const a = p(x, -2.45); const b = p(x, -5.15);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    // dashed center line
-    ctx.strokeStyle = '#f5e7b8';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([13, 11]);
-    const la = p(4.5, -3.8); const lb = p(14.3, -3.8);
-    ctx.beginPath(); ctx.moveTo(la.x, la.y); ctx.lineTo(lb.x, lb.y); ctx.stroke();
-    ctx.setLineDash([]);
-    // edge lines
-    ctx.strokeStyle = 'rgba(255,255,255,.4)';
-    ctx.lineWidth = 2;
-    [ -2.55, -5.05 ].forEach((y) => {
-      const a = p(4.5, y); const b = p(14.25, y);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    });
-    // zebra crossing
-    ctx.fillStyle = 'rgba(255, 252, 238, .88)';
-    for (let x = 12.55; x < 14.15; x += 0.32) {
-      poly(ctx, [p(x, -2.5), p(x + 0.17, -2.5), p(x + 0.17, -5.1), p(x, -5.1)], 'rgba(255, 252, 238, .88)');
-    }
-    ctx.restore();
-
-    // tiled porch in front of the glass entrance
-    poly(ctx, [p(9.05, -1.85), p(11.75, -1.85), p(11.75, 0.2), p(9.05, 0.2)], '#f7ead4', '#cdb28e', 2);
-    ctx.save();
-    poly(ctx, [p(9.05, -1.85), p(11.75, -1.85), p(11.75, 0.2), p(9.05, 0.2)], null);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(176, 138, 96, .26)';
-    ctx.lineWidth = 1.4;
-    for (let x = 9.2; x < 11.8; x += 0.45) {
-      const a = p(x, -1.85); const b = p(x, 0.2);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (let y = -1.7; y < 0.2; y += 0.42) {
-      const a = p(9.05, y); const b = p(11.75, y);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    ctx.restore();
-
-    // potted plants + welcome mat + parked motorbikes
-    this.drawPottedPlant(p(9.3, -1.05), now);
-    this.drawPottedPlant(p(11.5, -1.15), now);
-    this.drawParkedBike(p(11.95, -1.2), now);
-    this.drawParkedBike(p(12.55, -0.72), now);
-    this.drawOutdoorSign(p(8.65, -1.3), now);
-
-    // street lamps + utility poles with overhead cables
+    this.drawPottedPlant(iso(11.35, -0.45), now);
+    this.drawParkedBike(iso(12.3, -0.6), now);
+    this.drawParkedBike(iso(13.0, -0.6), now);
+    this.vehicles.slice(0, this.graphics.traffic).forEach(vehicle => this.drawVehicle(vehicle, now));
+    this.drawExteriorGlow(now);
     this.exteriorLampBases().forEach((base, index) => this.drawStreetLamp(base, now, index));
-    this.drawUtilityPoles(now);
-
-    // ambient pedestrians on the sidewalk
-    this.pedestrians.slice(0, this.graphics.pedestrians).forEach((ped) => this.drawPedestrian(ped, now));
-    // pooled traffic
-    this.vehicles.slice(0, this.graphics.traffic).forEach((vehicle) => this.drawVehicle(vehicle, now));
-    // foreground greenery anchors the wider lot
-    this.drawBackgroundTree(-80, 448, 1.5);
-    this.drawBackgroundTree(46, 616, 1.3);
-    this.drawBackgroundTree(134, 654, 1.75);
-    this.drawBackgroundTree(232, 706, 0.85);
-    this.drawBackgroundTree(342, 788, 1.6);
-    this.drawBackgroundTree(1392, 632, 1.15);
-    this.drawBackgroundTree(1460, 672, 1.6);
-    this.drawBackgroundTree(1550, 455, 1.5);
-    ctx.restore();
-  }
-
-  ensureCityCache() {
-    if (this.cityCache) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = VIEW_W;
-    canvas.height = VIEW_H;
-    const previous = this.ctx;
-    this.ctx = canvas.getContext('2d');
-    this.drawBackdrop(performance.now());
-    this.ctx = previous;
-    this.cityCache = canvas;
-  }
-
-  drawBackdrop(now) {
-    const { ctx } = this;
-    // neighboring shophouse silhouettes framing the top edge
-    const blocks = [
-      { x: 40, y: 96, w: 150, h: 104, c: '#f3d8b7', roof: '#d8ab7d' },
-      { x: 205, y: 74, w: 128, h: 126, c: '#ead9c8', roof: '#c9a585' },
-      { x: 348, y: 102, w: 166, h: 96, c: '#f6e3bf', roof: '#dcb283' },
-      { x: 1268, y: 86, w: 150, h: 118, c: '#f0d6b4', roof: '#d4a87b' },
-    ];
-    blocks.forEach((block, index) => {
-      ctx.fillStyle = block.c;
-      rr(ctx, block.x, block.y, block.w, block.h, 7);
-      ctx.fill();
-      ctx.fillStyle = block.roof;
-      rr(ctx, block.x - 6, block.y - 9, block.w + 12, 15, 5);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 249, 232, .8)';
-      for (let i = 0; i < 3; i += 1) {
-        rr(ctx, block.x + 16 + i * 38, block.y + 26, 20, 22, 3);
-        ctx.fill();
-      }
-      ctx.fillStyle = 'rgba(124, 88, 56, .22)';
-      rr(ctx, block.x + 14, block.y + block.h - 34, block.w - 28, 18, 3);
-      ctx.fill();
-      if (index % 2 === 0) this.drawBackgroundTree(block.x + block.w + 18, block.y + block.h - 6, 0.8);
-    });
-    // minimarket, warkop, back alley, AC units, bins, poles, perimeter road
-
-    const minimarket = { x: 520, y: 84, w: 168, h: 112 };
-    ctx.fillStyle = '#d7eef0';
-    rr(ctx, minimarket.x, minimarket.y, minimarket.w, minimarket.h, 7); ctx.fill();
-    ctx.fillStyle = '#79c9c2';
-    rr(ctx, minimarket.x - 6, minimarket.y - 24, minimarket.w + 12, 25, 6); ctx.fill();
-    ctx.fillStyle = '#2e7f75';
-    ctx.font = '800 13px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('MINIMARKET', minimarket.x + minimarket.w / 2, minimarket.y - 6);
-    ctx.fillStyle = 'rgba(255, 252, 236, .9)';
-    rr(ctx, minimarket.x + 14, minimarket.y + 32, 58, 46, 3); ctx.fill();
-    rr(ctx, minimarket.x + 86, minimarket.y + 32, 58, 46, 3); ctx.fill();
-
-    const warkop = { x: 918, y: 92, w: 142, h: 104 };
-    ctx.fillStyle = '#f4dfbd';
-    rr(ctx, warkop.x, warkop.y, warkop.w, warkop.h, 7); ctx.fill();
-    ctx.fillStyle = '#b97943';
-    rr(ctx, warkop.x - 8, warkop.y - 18, warkop.w + 16, 20, 5); ctx.fill();
-    ctx.fillStyle = '#fff4d6';
-    ctx.font = '800 11px "Baloo 2", sans-serif';
-    ctx.fillText('WARKOP', warkop.x + warkop.w / 2, warkop.y - 3);
-    ctx.fillStyle = 'rgba(99, 66, 42, .5)';
-    rr(ctx, warkop.x + 16, warkop.y + 34, 46, 38, 3); ctx.fill();
-    ctx.fillStyle = 'rgba(255, 237, 190, .9)';
-    rr(ctx, warkop.x + 30, warkop.y + 46, 18, 26, 2); ctx.fill();
-
-    // narrow back alley between the shophouses
-    ctx.fillStyle = 'rgba(64, 75, 85, .28)';
-    rr(ctx, 1080, 76, 54, 138, 3); ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 248, 226, .35)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 5; i += 1) {
-      const y = 92 + i * 24;
-      ctx.beginPath(); ctx.moveTo(1082, y); ctx.lineTo(1130, y + 4); ctx.stroke();
-    }
-
-    // wall AC units + bins + poles
-    ctx.fillStyle = '#c4d5d2';
-    [74, 370, 1312].forEach((x) => {
-      rr(ctx, x, 210, 34, 20, 3); ctx.fill();
-      ctx.fillStyle = 'rgba(70, 90, 88, .35)';
-      rr(ctx, x + 5, 215, 24, 3, 1); ctx.fill();
-      ctx.fillStyle = '#c4d5d2';
-    });
-    [232, 562, 1240].forEach((x, index) => {
-      ctx.fillStyle = index % 2 ? '#6f9a86' : '#7e8d99';
-      rr(ctx, x, 246, 24, 30, 4); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, .25)';
-      rr(ctx, x + 4, 251, 16, 4, 2); ctx.fill();
-    });
-    [118, 402, 702, 1188, 1396].forEach((x) => {
-      ctx.strokeStyle = '#9a7a58'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(x, 286); ctx.lineTo(x, 196); ctx.stroke();
-      ctx.strokeStyle = 'rgba(70, 80, 92, .45)'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(x - 12, 200); ctx.quadraticCurveTo(x, 190, x + 12, 202); ctx.stroke();
-    });
-
-    // distant trees on the left
-    this.drawBackgroundTree(92, 330, 1.15);
-    this.drawBackgroundTree(178, 402, 0.9);
-    this.drawBackgroundTree(1340, 356, 1);
-    void now;
-  }
-
-  drawBackgroundTree(x, y, scale) {
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-    ctx.fillStyle = 'rgba(120, 92, 60, .16)';
-    ctx.beginPath(); ctx.ellipse(0, 4, 34, 9, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#a9794e';
-    rr(ctx, -4, -38, 8, 42, 3); ctx.fill();
-    ctx.fillStyle = '#8ecf9e';
-    ctx.beginPath(); ctx.ellipse(0, -52, 32, 25, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#a8dfb2';
-    ctx.beginPath(); ctx.ellipse(-12, -60, 20, 16, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#7cc28e';
-    ctx.beginPath(); ctx.ellipse(13, -44, 19, 14, 0, 0, Math.PI * 2); ctx.fill();
+    this.pedestrians.slice(0, this.graphics.pedestrians).forEach(ped => this.drawPedestrian(ped, now));
     ctx.restore();
   }
 
@@ -1861,32 +1520,6 @@ export class Warnet2D {
     void now;
   }
 
-  drawOutdoorSign(base, now) {
-    const { ctx } = this;
-    const lamp = this.lampLevel();
-    const glow = lamp > 0.3 || state.powerTripped;
-    this.shadowAt({ x: base.x, y: base.y + 3 }, 15, 5, 0.14);
-    ctx.strokeStyle = '#b07c4c'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(base.x - 8, base.y + 4); ctx.lineTo(base.x - 6, base.y - 30); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(base.x + 8, base.y + 4); ctx.lineTo(base.x + 6, base.y - 30); ctx.stroke();
-    ctx.save();
-    ctx.translate(base.x, base.y - 34);
-    ctx.rotate(-0.02);
-    ctx.shadowColor = glow ? 'rgba(255, 205, 120, .9)' : 'transparent';
-    ctx.shadowBlur = glow ? 6 + lamp * 12 : 0;
-    ctx.fillStyle = glow ? '#fff6cf' : '#fff8e6';
-    ctx.strokeStyle = '#d1a16d'; ctx.lineWidth = 2;
-    rr(ctx, -22, -12, 44, 24, 6); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#d4793e';
-    ctx.font = '800 9px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('WARNET', 0, -1);
-    ctx.fillStyle = '#8a6a48';
-    ctx.font = '800 7px "Nunito", sans-serif';
-    ctx.fillText('OPEN 24J', 0, 8);
-    ctx.restore();
-    void now;
-  }
 
   drawStreetLamp(base, now, index) {
     const { ctx } = this;
@@ -1926,37 +1559,6 @@ export class Warnet2D {
     void now;
   }
 
-  drawUtilityPoles(now) {
-    const { ctx } = this;
-    const poles = [5.15, 8.5, 11.9].map((x) => iso(x, -0.55, 0));
-    poles.forEach((base) => {
-      ctx.strokeStyle = '#9a7a58'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 112); ctx.stroke();
-      ctx.strokeStyle = '#7c5f42'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(base.x - 15, base.y - 104); ctx.lineTo(base.x + 15, base.y - 104); ctx.stroke();
-      [-9, 0, 9].forEach((dx) => {
-        ctx.fillStyle = '#d9e4e8';
-        ctx.beginPath(); ctx.arc(base.x + dx, base.y - 108, 2.4, 0, Math.PI * 2); ctx.fill();
-      });
-    });
-    ctx.strokeStyle = 'rgba(56, 62, 70, .6)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < poles.length - 1; i += 1) {
-      const a = poles[i]; const b = poles[i + 1];
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y - 108);
-      ctx.quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 - 92, b.x, b.y - 108);
-      ctx.stroke();
-    }
-    // cable drop into the wall fuse box
-    const fuse = iso(8.45, 0, 82);
-    const source = poles[1];
-    ctx.beginPath();
-    ctx.moveTo(source.x + 6, source.y - 108);
-    ctx.quadraticCurveTo(source.x + 20, source.y - 74, fuse.x, fuse.y - 6);
-    ctx.stroke();
-    void now;
-  }
 
   drawPedestrian(ped, now) {
     const { ctx } = this;
@@ -2092,15 +1694,40 @@ export class Warnet2D {
     void now;
   }
 
+  drawRoomLighting() {
+    const { ctx } = this;
+    const { night, warm } = this.currentLighting();
+    if (state.powerTripped || (night < .02 && warm < .02)) return;
+    const w = this.roomWidth();
+    ctx.save();
+    poly(ctx, [iso(0,0,152),iso(w,0,152),iso(w,0),iso(w,8),iso(0,8),iso(0,8,152)], null);
+    ctx.clip();
+    ctx.fillStyle = `rgba(41,33,84,${night * .33})`;
+    ctx.fillRect(...this.bounds);
+    ctx.globalCompositeOperation = 'screen';
+    const strength = warm + night;
+    for (const [point, color] of [
+      [iso(0,4,75), decorVisible('neon') ? '255,80,158' : '38,202,192'],
+      [iso(4,4), '255,170,65'], [iso(9,3), '255,146,72'],
+    ]) {
+      const glow = ctx.createRadialGradient(point.x,point.y,0,point.x,point.y,192);
+      glow.addColorStop(0,`rgba(${color},${.32*strength})`);
+      glow.addColorStop(1,`rgba(${color},0)`);
+      ctx.fillStyle = glow;
+      ctx.fillRect(point.x-192,point.y-192,384,384);
+    }
+    ctx.restore();
+  }
+
   drawExteriorGlow(now) {
-    if (!this.graphics?.lightPools) return;
+    if (!this.graphics?.lightPools || this.lampLevel() < .15) return;
     const { ctx } = this;
     const lamp = this.lampLevel();
     const boost = lamp > 0.2 || state.powerTripped;
     const alpha = state.powerTripped ? 0.55 : 0.18 + lamp * 0.42;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    this.vehicles.forEach((vehicle) => {
+    this.vehicles.slice(0, this.graphics.traffic).forEach((vehicle) => {
       const laneY = vehicle.lane === 0 ? -3.0 : -4.25;
       const base = iso(vehicle.x, laneY, 0);
       const dir = vehicle.lane === 0 ? 1 : -1;
@@ -2135,183 +1762,23 @@ export class Warnet2D {
   }
 
   /* ---------------- rendering: walls ---------------- */
-  drawWalls(now) {
-    const { ctx } = this;
-    const p = (x, y, z) => iso(x, y, z);
-    const wallH = 152;
-    const roomW = this.roomWidth();
-
-    const rightWall = ctx.createLinearGradient(600, 18, 1062, 399);
-    rightWall.addColorStop(0, '#fff1d3');
-    rightWall.addColorStop(0.65, '#ffe6c2');
-    rightWall.addColorStop(1, '#f6d1a6');
-    poly(ctx, [p(0, 0, 0), p(roomW, 0, 0), p(roomW, 0, wallH), p(0, 0, wallH)], rightWall, '#d8ae7c', 1.5);
-
-    const leftWall = ctx.createLinearGradient(264, 186, 600, 336);
-    leftWall.addColorStop(0, '#f7d8ac');
-    leftWall.addColorStop(0.7, '#ffe4bd');
-    leftWall.addColorStop(1, '#ffefd2');
-    poly(ctx, [p(0, 0, 0), p(0, 8, 0), p(0, 8, wallH), p(0, 0, wallH)], leftWall, '#d8ae7c', 1.5);
-
-    ctx.save();
-    ctx.strokeStyle = 'rgba(170, 117, 70, .12)';
-    ctx.lineWidth = 1;
-    for (let x = 1; x < roomW; x += 1) {
-      const a = p(x, 0, 0);
-      const b = p(x, 0, wallH);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (let y = 1; y < 8; y += 1) {
-      const a = p(0, y, 0);
-      const b = p(0, y, wallH);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    ctx.restore();
-
-    // wainscot band
-    poly(ctx, [p(0, 0, 0), p(roomW, 0, 0), p(roomW, 0, 34), p(0, 0, 34)], 'rgba(197, 135, 83, .5)');
-    poly(ctx, [p(0, 0, 0), p(0, 8, 0), p(0, 8, 34), p(0, 0, 34)], 'rgba(178, 116, 70, .42)');
-    const trimA = p(0, 0, 35); const trimB = p(roomW, 0, 35);
-    ctx.strokeStyle = '#c88f5b'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(trimA.x, trimA.y); ctx.lineTo(trimB.x, trimB.y); ctx.stroke();
-    const trimC = p(0, 8, 35);
-    ctx.beginPath(); ctx.moveTo(trimA.x, trimA.y); ctx.lineTo(trimC.x, trimC.y); ctx.stroke();
-
-    // corner shadow
-    const corner = p(0, 0, 0);
-    const cornerTop = p(0, 0, wallH);
-    ctx.strokeStyle = 'rgba(135, 85, 48, .12)';
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(corner.x, corner.y); ctx.lineTo(cornerTop.x, cornerTop.y); ctx.stroke();
-    void now;
-  }
-
   drawWallDecor(now) {
     const { ctx } = this;
-    const p = (x, y, z) => iso(x, y, z);
-
-    // large morning window on right wall
-    const wA = p(1.85, 0, 54);
-    const wB = p(4.7, 0, 54);
-    const wC = p(4.7, 0, 134);
-    const wD = p(1.85, 0, 134);
-    ctx.save();
-    poly(ctx, [wA, wB, wC, wD], '#bfeef5', '#d39a63', 5);
-    ctx.clip();
-    const sky = ctx.createLinearGradient(675, 130, 793, 260);
-    sky.addColorStop(0, '#9fe8f5');
-    sky.addColorStop(0.6, '#d9f7ef');
-    sky.addColorStop(1, '#ffe4ad');
-    ctx.fillStyle = sky;
-    ctx.fillRect(660, 110, 160, 180);
-    ctx.fillStyle = 'rgba(255, 247, 189, .95)';
-    ctx.beginPath(); ctx.arc(768, 167, 23, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.8)';
-    ctx.beginPath(); ctx.ellipse(713, 163, 24, 8, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(724, 171, 16, 7, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(122, 192, 147, .6)';
-    ctx.beginPath(); ctx.ellipse(740, 253, 62, 18, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    poly(ctx, [wA, wB, wC, wD], null, '#cb915b', 4);
-    ctx.strokeStyle = '#efcda5'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(734, 138); ctx.lineTo(734, 253); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(677, 190); ctx.lineTo(795, 230); ctx.stroke();
-
-    // small curtains
-    ctx.save();
-    ctx.setLineDash([]);
-    ctx.strokeStyle = '#fff2d9'; ctx.lineWidth = 10;
-    ctx.beginPath(); ctx.moveTo(wD.x + 6, wD.y + 6); ctx.lineTo(wD.x - 5, wD.y + 50); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(wA.x - 6, wA.y - 2); ctx.lineTo(wA.x + 2, wA.y + 42); ctx.stroke();
-    ctx.restore();
-
-    // calendar & clock
-    const clock = p(5.75, 0, 120);
-    ctx.save();
-    ctx.translate(clock.x, clock.y);
-    ctx.rotate(0.02);
-    ctx.fillStyle = '#fff9e9'; ctx.strokeStyle = '#bd8957'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = '#5b5f58'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -13); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(10, 4); ctx.stroke();
-    ctx.fillStyle = '#d48754'; ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-
-    // string lights only after the neon upgrade
-    if (decorVisible('neon')) {
-      for (let i = 0; i < 8; i += 1) {
-        const a = p(0.6 + i * 1.35, 0, 146);
-        ctx.fillStyle = i % 2 ? '#ffdda1' : '#fff0c2';
-        ctx.beginPath(); ctx.arc(a.x, a.y + 8, 3.3, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = 'rgba(178, 126, 75, .45)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(a.x, a.y, 3.3, 0, Math.PI * 2); ctx.stroke();
-      }
-    }
-
-    // glowing warnet sign — follows the custom name
-    const signName = (state.warnetName || 'Warnet Cozy').toUpperCase().slice(0, 18);
-    const neonOn = decorVisible('neon');
-    const signSize = signName.length > 14 ? 13 : signName.length > 10 ? 16 : signName.length > 7 ? 19 : 22;
-    const boardW = clamp(signName.length * signSize * 0.62 + 26, 86, 196);
-    ctx.save();
-    ctx.translate(901, 130);
-    ctx.rotate(0.45);
-    ctx.shadowColor = neonOn ? 'rgba(255, 159, 203, .8)' : 'rgba(140, 90, 52, .22)';
-    ctx.shadowBlur = neonOn ? 22 : 6;
-    ctx.fillStyle = neonOn ? '#fff4fc' : '#fff6e2';
-    ctx.strokeStyle = neonOn ? '#ffb4d9' : '#d2a06e';
-    ctx.lineWidth = 2.5;
-    rr(ctx, -boardW / 2, -21, boardW, 40, 12);
-    ctx.fill(); ctx.stroke();
-    ctx.shadowColor = neonOn ? '#ff9f9f' : 'transparent';
-    ctx.shadowBlur = neonOn ? 16 : 0;
-    ctx.font = `800 ${signSize}px "Baloo 2", "Trebuchet MS", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = neonOn ? '#ff9fca' : '#a86c43';
-    ctx.fillText(signName, 0, 7);
-    ctx.fillStyle = neonOn ? '#fff2ff' : '#8a5736';
-    ctx.fillText(signName, 0, 6);
-    ctx.restore();
-
-    // left wall poster: open 24 jam
-    const pa = p(0, 1.55, 58);
-    const pb = p(0, 3.2, 58);
-    const pc = p(0, 3.2, 114);
-    const pd = p(0, 1.55, 114);
-    poly(ctx, [pa, pb, pc, pd], '#fff5df', '#c48956', 3);
-    ctx.save();
-    poly(ctx, [pa, pb, pc, pd], null);
-    ctx.clip();
-    ctx.translate((pa.x + pc.x) / 2, (pa.y + pc.y) / 2);
-    ctx.transform(1, -0.5, 0, 1, 0, 0);
-    ctx.fillStyle = '#c66848';
-    ctx.font = '800 13px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('OPEN', 0, -8);
-    ctx.fillStyle = '#8a724f';
-    ctx.font = '800 9px "Nunito", sans-serif';
-    ctx.fillText('24 JAM', 0, 7);
-    ctx.font = '15px sans-serif';
-    ctx.fillText('🌙', 0, 26);
-    ctx.restore();
-
-    // little shelf on left wall
-    const shelf = p(0, 4.7, 83);
-    ctx.strokeStyle = '#a46d45'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(shelf.x + 8, shelf.y); ctx.lineTo(shelf.x - 62, shelf.y + 34); ctx.stroke();
-    for (let i = 0; i < 3; i += 1) {
-      ctx.fillStyle = ['#f5b46b', '#83d8c9', '#ec8b82'][i];
-      rr(ctx, shelf.x - 16 - i * 20, shelf.y - 17 + i * 6, 11, 15, 3);
-      ctx.fill();
-    }
+    const p = iso;
+    drawClubWalls(ctx, iso, this.roomWidth(), {
+      name: state.warnetName || 'Warnet Cozy',
+      neon: decorVisible('neon'),
+      light: this.currentLighting(),
+      minutes: state.gameTimeMinutes,
+      upstairs: this.floor === 2,
+      power: !state.powerTripped,
+    });
 
     if (decorVisible('ac')) {
       // wall-mounted AC unit
-      const ac = p(0, 0.7, 126);
+      const ac = p(0, 2.25, 138);
       ctx.save();
-      ctx.translate(ac.x - 18, ac.y - 5);
-      ctx.rotate(0.02);
+      ctx.transform(1,-.5,0,1,ac.x,ac.y);
       ctx.fillStyle = '#f7fbfa'; ctx.strokeStyle = '#c2ded8'; ctx.lineWidth = 3;
       rr(ctx, 0, 0, 82, 33, 8); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#d8f2ed';
@@ -2325,10 +1792,10 @@ export class Warnet2D {
 
     // gaming poster furniture
     if (decorVisible('poster')) {
-      const ga = p(0, 5.1, 62);
-      const gb = p(0, 6.5, 62);
-      const gc = p(0, 6.5, 116);
-      const gd = p(0, 5.1, 116);
+      const ga = p(0, 6.5, 62);
+      const gb = p(0, 7.8, 62);
+      const gc = p(0, 7.8, 116);
+      const gd = p(0, 6.5, 116);
       poly(ctx, [ga, gb, gc, gd], '#ffe1ef', '#c98db1', 3);
       ctx.save();
       poly(ctx, [ga, gb, gc, gd], null);
@@ -2446,31 +1913,32 @@ export class Warnet2D {
     const { ctx } = this;
     const roomW = this.roomWidth();
     const corners = [iso(0, 0), iso(roomW, 0), iso(roomW, 8), iso(0, 8)];
-    const floorGrad = ctx.createLinearGradient(300, 170, 760, 570);
-    floorGrad.addColorStop(0, '#f9d7a2');
-    floorGrad.addColorStop(1, '#efbc7d');
-    poly(ctx, corners, floorGrad, '#c78a53', 3);
+    poly(ctx, corners, '#ecab69', '#824634', 3);
     ctx.save();
     poly(ctx, corners, null);
     ctx.clip();
 
-    for (let x = 0; x < roomW; x += 1) {
-      for (let y = 0; y < 8; y += 1) {
-        const shade = (x + y) % 2 === 0 ? 'rgba(255, 242, 208, .16)' : 'rgba(160, 93, 45, .055)';
-        poly(ctx, [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)], shade);
+    // Staggered parquet, with a narrow highlight along the grain.
+    const boards = ['#eeb276', '#f7c389', '#f4ba7c', '#efae70', '#f7bd82'];
+    for (let row = 0; row < 16; row++) {
+      const y = row * .5;
+      for (let x = -(row % 3); x < roomW; x += 3) {
+        const a = iso(x, y), b = iso(x+3, y);
+        const color = boards[(row * 7 + x + 5) % boards.length];
+        poly(ctx, [a, b, iso(x+3,y+.5), iso(x,y+.5)], color, '#cb815349', 1);
+        ctx.strokeStyle = '#ffe8bb69'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(a.x-2, a.y+1); ctx.lineTo(b.x-2, b.y+1); ctx.stroke();
       }
     }
-    ctx.strokeStyle = 'rgba(155, 97, 51, .12)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= roomW; x += 1) {
-      const a = iso(x, 0); const b = iso(x, 8);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (let y = 0; y <= 8; y += 1) {
-      const a = iso(0, y); const b = iso(roomW, y);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
+    const shade = ctx.createLinearGradient(0,176,0,520);
+    shade.addColorStop(0,'#8c45295c');
+    shade.addColorStop(.62,'#ffd5931a');
+    shade.addColorStop(1,'#f8bb6600');
+    ctx.fillStyle = shade;
+    ctx.fillRect(260,165,1020,514);
+    drawFloorPrint(ctx, iso);
     // warm sun patches from window
+    ctx.globalAlpha = 1 - this.lampLevel();
     const sun = ctx.createLinearGradient(640, 250, 790, 500);
     sun.addColorStop(0, 'rgba(255, 252, 208, .65)');
     sun.addColorStop(1, 'rgba(255, 226, 144, 0)');
@@ -2571,6 +2039,13 @@ export class Warnet2D {
       ctx.moveTo(hang.x, 31 + Math.abs(hang.x - ORIGIN_X) * 0.5);
       ctx.quadraticCurveTo(hang.x + sway, hang.y - 20, hang.x + sway, hang.y);
       ctx.stroke();
+      if (!state.powerTripped && lampGlow > .1 && this.graphics.lightPools) {
+        const halo = ctx.createRadialGradient(hang.x,hang.y+10,1,hang.x,hang.y+10,56);
+        halo.addColorStop(0, `rgba(255,223,137,${.82*lampGlow})`);
+        halo.addColorStop(1, 'rgba(255,165,85,0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(hang.x-56,hang.y-46,112,112);
+      }
       ctx.fillStyle = lamp.basic ? '#fff3c7' : '#ffe9a8';
       ctx.strokeStyle = '#d5a766';
       ctx.lineWidth = 2;
@@ -2591,7 +2066,6 @@ export class Warnet2D {
     });
 
     if (decorVisible('fan')) this.drawFan(now);
-    if (this.empty) this.drawDustyEmpty(now);
 
     // tiny dust in sunbeam
     ctx.save();
@@ -2639,27 +2113,8 @@ export class Warnet2D {
     ctx.restore();
   }
 
-  drawDustyEmpty(now) {
-    const { ctx } = this;
-    ctx.save();
-    ctx.fillStyle = 'rgba(159, 137, 111, .08)';
-    ctx.fillRect(...this.bounds);
-    ctx.globalAlpha = 0.35;
-    for (let i = 0; i < 18; i += 1) {
-      const x = 150 + ((i * 137) % 900);
-      const y = 260 + ((i * 71) % 300) + Math.sin(now * 0.0004 + i) * 5;
-      ctx.fillStyle = i % 3 === 0 ? '#b8a58c' : '#e3d2b7';
-      ctx.beginPath(); ctx.arc(x, y, 1.2 + (i % 3) * 0.8, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(110, 82, 58, .07)';
-    ctx.beginPath();
-    ctx.ellipse(705, 490, 175, 55, -0.12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
   drawEntities(now) {
+    this.syncStaffActors();
     const entities = [];
     state.stations.forEach((station) => {
       if (!station.owned || !this.visibleOnFloor(station)) return;
@@ -2730,11 +2185,14 @@ export class Warnet2D {
     const base = iso(CASHIER.x, CASHIER.y, 0);
     const layout = CASHIER;
     this.shadowAt(base, 84, 18, 0.16);
+    Object.values(this.staffActors).forEach(actor => {
+      if (actor.role === 'kasir' && actor.phase === 'idle') this.drawStaffActor(actor, now);
+    });
 
     // static cashier only when no Kasir is hired
     if (staffCount('kasir') === 0) {
-      const headX = base.x - 4;
-      const headY = base.y - 83;
+      const headX = base.x + 37;
+      const headY = base.y - 102;
       ctx.fillStyle = '#83d6c4';
       rr(ctx, headX - 13, headY + 13, 26, 34, 10);
       ctx.fill();
@@ -2752,31 +2210,26 @@ export class Warnet2D {
 
     // counter body
     this.isoBox(layout.x - 1.55, layout.y - 0.55, 3.15, 1.25, 54, 0, {
-      top: '#e7b87f', near: '#b8784a', right: '#c88958',
+      top: '#55a894', near: '#237978', right: '#55a895',
     }, 'rgba(100, 59, 31, .32)');
     // counter top
     this.isoBox(layout.x - 1.68, layout.y - 0.65, 3.4, 1.45, 8, 54, {
-      top: '#f5dfb8', near: '#d9a76d', right: '#e6ba84',
+      top: '#fff1cf', near: '#e88b5f', right: '#ffb267',
     }, 'rgba(114, 68, 36, .3)');
 
-    // front stripes + sign
-    const frontY = base.y + 15;
-    ctx.fillStyle = 'rgba(255, 247, 224, .2)';
-    for (let i = 0; i < 5; i += 1) {
-      ctx.fillRect(base.x - 65 + i * 27, frontY, 12, 30);
-    }
+    // Painted front panel follows the counter facing the beach.
     ctx.save();
-    ctx.translate(base.x, frontY + 9);
-    ctx.rotate(-0.02);
-    ctx.fillStyle = '#fff8e6';
-    ctx.strokeStyle = '#8b5b38';
-    ctx.lineWidth = 2;
-    rr(ctx, -38, -10, 76, 22, 7);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#805335';
-    ctx.font = '800 10px "Baloo 2", sans-serif';
+    const corner = iso(layout.x-1.55, layout.y+.7, 54);
+    ctx.transform(1,.5,0,1,corner.x,corner.y);
+    ctx.fillStyle = '#16515a';
+    for (let i = 4; i < 132; i += 8) ctx.fillRect(i, 1, 2, 51);
+    ctx.fillStyle = '#183947';
+    ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 2;
+    rr(ctx,25,10,82,31,8); ctx.fill(); ctx.stroke();
+    ctx.font = '800 17px "Baloo 2", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('KASIR • SHOP', 0, 5);
+    ctx.fillStyle = '#fff3ce';
+    ctx.fillText('KASIR',66,31);
     ctx.restore();
 
     // register / monitor
@@ -2858,7 +2311,7 @@ export class Warnet2D {
     ctx.save();
     ctx.translate(base.x + 2, base.y - 112);
     ctx.rotate(-0.02);
-    ctx.fillStyle = '#7e5232';
+    ctx.fillStyle = '#163849';
     ctx.strokeStyle = '#f3d6a8';
     ctx.lineWidth = 3;
     rr(ctx, -57, -16, 114, 29, 9);
@@ -2871,7 +2324,7 @@ export class Warnet2D {
 
     // counter
     this.isoBox(SNACK.x - 1.4, SNACK.y - 0.55, 2.8, 1.2, 48, 0, {
-      top: '#ffe5b8', near: '#c98650', right: '#dd9e64',
+      top: '#ffe5b8', near: '#d96651', right: '#f59369',
     }, 'rgba(104, 62, 33, .3)');
     this.isoBox(SNACK.x - 1.53, SNACK.y - 0.65, 3.06, 1.4, 7, 48, {
       top: '#fff5df', near: '#daa568', right: '#eac088',
@@ -2928,62 +2381,7 @@ export class Warnet2D {
   }
 
   drawEntrance(now) {
-    const { ctx } = this;
-    const base = iso(ENTRANCE.x, ENTRANCE.y, 0);
-    // welcome mat
-    poly(ctx, [
-      iso(ENTRANCE.x - 0.85, ENTRANCE.y - 0.6),
-      iso(ENTRANCE.x + 0.55, ENTRANCE.y - 0.6),
-      iso(ENTRANCE.x + 0.85, ENTRANCE.y + 0.5),
-      iso(ENTRANCE.x - 0.55, ENTRANCE.y + 0.5),
-    ], '#86d6c6', '#5faf9f', 2);
-    ctx.save();
-    ctx.translate(base.x - 2, base.y - 16);
-    ctx.rotate(0.46);
-    ctx.fillStyle = '#276f63';
-    ctx.font = '800 8px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('MASUK', 0, 0);
-    ctx.restore();
-
-    // door frame
-    const doorX = base.x + 28;
-    const doorBase = base.y - 18;
-    ctx.fillStyle = '#e2ad74';
-    ctx.strokeStyle = '#a56c41';
-    ctx.lineWidth = 2;
-    rr(ctx, doorX - 58, doorBase - 128, 96, 12, 5);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#f5d39c';
-    rr(ctx, doorX - 54, doorBase - 118, 88, 106, 3);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 246, 208, .55)';
-    ctx.fillRect(doorX - 45, doorBase - 112, 70, 90);
-    poly(ctx, [
-      { x: doorX - 44, y: doorBase - 98 },
-      { x: doorX + 24, y: doorBase - 108 },
-      { x: doorX + 24, y: doorBase - 38 },
-      { x: doorX - 44, y: doorBase - 24 },
-    ], 'rgba(158, 224, 228, .35)');
-    ctx.fillStyle = '#b67a47';
-    rr(ctx, doorX - 44, doorBase - 114, 5, 100, 2); ctx.fill();
-    ctx.fillStyle = '#c48a54';
-    ctx.beginPath(); ctx.arc(doorX + 19, doorBase - 60, 3, 0, Math.PI * 2); ctx.fill();
-
-    // open sign
-    const sway = Math.sin(now * 0.0012) * 0.06;
-    ctx.save();
-    ctx.translate(doorX + 54, doorBase - 103);
-    ctx.rotate(sway);
-    ctx.strokeStyle = '#9d6b43'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 13); ctx.stroke();
-    ctx.fillStyle = '#fff3d4'; ctx.strokeStyle = '#d6a56f'; ctx.lineWidth = 2;
-    rr(ctx, -24, 13, 48, 22, 5); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#bf7048';
-    ctx.font = '800 9px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('OPEN', 0, 28);
-    ctx.restore();
+    drawShopDoor(this.ctx, iso, now, this.isEvening());
   }
 
   drawPlant(base, scale = 1) {
@@ -3056,18 +2454,18 @@ export class Warnet2D {
     const base = iso(9.3, 6.8, 0);
     this.shadowAt(base, 66, 15, 0.14);
     this.isoBox(8.55, 6.25, 1.5, 1.1, 52, 0, {
-      top: '#e9bd89', near: '#a96f43', right: '#c38551',
+      top: '#73ae99', near: '#1f5a66', right: '#388778',
     }, 'rgba(104,63,33,.3)');
     this.isoBox(8.45, 6.15, 1.7, 1.3, 7, 52, {
       top: '#f5dfba', near: '#d3a06b', right: '#e5b782',
     }, 'rgba(114,68,36,.28)');
     // pegboard
-    ctx.fillStyle = 'rgba(255, 249, 231, .86)';
-    ctx.strokeStyle = '#c99968';
+    ctx.fillStyle = '#225563';
+    ctx.strokeStyle = '#143a48';
     ctx.lineWidth = 2;
     rr(ctx, base.x - 63, base.y - 118, 88, 53, 5);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#b18a63';
+    ctx.fillStyle = '#143b4c';
     for (let row = 0; row < 2; row += 1) {
       for (let col = 0; col < 5; col += 1) {
         ctx.beginPath();
@@ -3075,6 +2473,23 @@ export class Warnet2D {
         ctx.fill();
       }
     }
+    ctx.save();
+    ctx.translate(base.x-19,base.y-92);
+    ctx.fillStyle = '#fff4d8';
+    ctx.font = '800 11px "Baloo 2",sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('RAKIT PC',0,-10);
+    for (let i = 0; i < 4; i++) {
+      const x = i*16-24;
+      ctx.strokeStyle = '#afdedb'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,17); ctx.stroke();
+      ctx.fillStyle = ['#ffbd55','#ff7f58','#6fe1ce','#ffbd55'][i];
+      rr(ctx,x-3,6,6,13,2); ctx.fill();
+      if (i%2) {
+        ctx.beginPath(); ctx.arc(x,-1,4,0,Math.PI*2); ctx.stroke();
+      }
+    }
+    ctx.restore();
     // loose tools on the top
     ctx.strokeStyle = '#7f8e88'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(base.x - 31, base.y - 60); ctx.lineTo(base.x - 9, base.y - 49); ctx.stroke();
@@ -3090,19 +2505,6 @@ export class Warnet2D {
     const blink = Math.sin(now * 0.002) > 0.4;
     ctx.fillStyle = blink ? '#7ad7c5' : '#b6d9d1';
     ctx.beginPath(); ctx.arc(base.x + 28, base.y - 40, 2.4, 0, Math.PI * 2); ctx.fill();
-    // label
-    ctx.save();
-    ctx.translate(base.x - 20, base.y + 11);
-    ctx.rotate(-0.03);
-    ctx.fillStyle = '#fff7e4';
-    ctx.strokeStyle = '#c99a6d';
-    ctx.lineWidth = 1.6;
-    rr(ctx, -45, -10, 90, 20, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#7e5738';
-    ctx.font = '800 8px "Baloo 2", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('MEJA RAKIT', 0, 4);
-    ctx.restore();
 
     this.addHit({
       type: 'workbench', x: base.x - 95, y: base.y - 130, w: 190, h: 155, priority: 2,
@@ -3115,9 +2517,9 @@ export class Warnet2D {
     const base = iso(layout.x, layout.y, 0);
     const vip = station.tier === 'vip';
     const custom = station.customRig;
-    const woodTop = vip ? '#f4ddbc' : '#ecc08a';
-    const woodNear = vip ? '#c69765' : '#bc7c4c';
-    const woodRight = vip ? '#e0b17f' : '#d6955f';
+    const woodTop = vip ? '#ffe4c4' : '#fff2ce';
+    const woodNear = vip ? '#cb6457' : '#217277';
+    const woodRight = vip ? '#ef9476' : '#409d92';
     const deskTop = 52;
 
     this.shadowAt(base, 74, 15, 0.13);
@@ -3758,8 +3160,8 @@ export class Warnet2D {
 
   /* ---------------- rendering: staff ---------------- */
   drawStaff(now) {
-    this.syncStaffActors();
     Object.values(this.staffActors).forEach((actor) => {
+      if (this.floor === 1 && actor.role === 'kasir' && actor.phase === 'idle') return;
       this.drawStaffActor(actor, now);
     });
   }
@@ -3824,6 +3226,7 @@ export class Warnet2D {
 
     // Group idle staff so their nameplates don't cover each other.
     const idle = actor.phase === 'idle';
+    if (idle && role === 'kasir' && this.floor === 1 && !actor.bubble) return;
     const group = idle ? Object.values(this.staffActors).filter(a => a.role === role && a.phase === 'idle') : [actor];
     if (group[0] !== actor && !actor.bubble) return;
     const label = group.length > 1 ? `${roleStyle.label} ×${group.length}` : roleStyle.label;

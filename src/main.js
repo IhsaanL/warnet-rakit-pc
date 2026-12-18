@@ -186,7 +186,7 @@ function refreshModeUi() {
       : 'Karir: mulai dari ruko kosong dan bangun warnet dari nol. Save terpisah dari Sandbox.';
   }
   if (dom.btnContinue) {
-    dom.btnContinue.textContent = sandbox ? '💾 Lanjutkan Save Sandbox' : '💾 Lanjutkan Save Karir';
+    dom.btnContinue.textContent = sandbox ? 'Lanjutkan Sandbox' : 'Lanjutkan Karir';
     dom.btnContinue.disabled = !hasSavedGame();
   }
 }
@@ -1433,6 +1433,8 @@ function finishLoading() {
 }
 
 function startLoading() {
+  // A still view of the coast behind the title, with the simulation paused.
+  warnet?.render();
   const began = performance.now();
   const statuses = [
     [0, 'Menyiapkan ruko kosong…'],
@@ -1594,7 +1596,11 @@ dom.btnTitleSandbox?.addEventListener('click', () => {
 dom.btnNewGame?.addEventListener('click', () => enterGame(true));
 dom.btnContinue?.addEventListener('click', () => enterGame(false));
 dom.btnHideUi?.addEventListener('click', toggleUi);
-window.addEventListener('resize', () => { refreshHud(); refreshTimeSpeedUi(); });
+window.addEventListener('resize', () => {
+  refreshHud();
+  refreshTimeSpeedUi();
+  if (!started) warnet?.render();
+});
 
 $('btn-panel-close')?.addEventListener('click', () => { dom.stationPanel.hidden = true; });
 $('btn-jobs-close')?.addEventListener('click', () => { dom.jobsModal.hidden = true; });

@@ -2,6 +2,12 @@
 
 Semua perubahan penting proyek **Warnet & Rakit PC Simulator**. Versi mengikuti penomoran rilis yang dipakai di menu **Update Log** dalam game; isi tiap versi dirangkum dari riwayat commit Git dan fitur yang benar-benar terpasang.
 
+## [v1.6.0] - 2026-12-18
+
+- Tema Pantai Tropis menyatukan layar pembuka, logo, menu permainan, dan lingkungan isometrik.
+- Jalan pesisir, pohon kelapa, teras kayu, ombak, dan perahu layar mengelilingi ruko. Pencahayaan luar dan dalam berubah mengikuti jam permainan.
+- Papan nama retro mengikuti nama warnet pemain. Dinding, lantai kayu, pintu masuk, meja kasir, dan meja rakit mendapat desain baru.
+
 ## [v1.5.0] - 2026-12-18
 
 - YouTuber dan streamer datang bersama pelanggan reguler. Durasi sesi, dampak gangguan, dan bonus bergantung pada tipe pelanggan.
