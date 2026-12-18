@@ -102,6 +102,16 @@ function createFinance(day = 1) {
 
 /* Realistic hardware tiers shared by the 3D bench, billing, power, and heat sims. */
 export const HARDWARE_TIERS = {
+  frost: {
+    label: 'Frost',
+    parts: {
+      cpu: { name: 'Ryzeno 7 5700X', perf: 69, watts: 65, heat: 53 },
+      gpu: { name: 'GeoForce RTX 4060 Ice', perf: 66, watts: 115, heat: 94 },
+      ram: { name: 'Glacier DDR4 64GB', perf: 36, watts: 10, heat: 12 },
+      psu: { name: 'Polar 700W Gold', perf: 19, watts: 16, heat: 14, capacity: 700 },
+      cooler: { name: 'Blizzard Twin Tower', perf: 25, watts: 8, heat: 6 },
+    },
+  },
   budget: {
     label: 'Budget',
     parts: {
@@ -168,6 +178,12 @@ export function orderHardwareTier(order) {
 }
 
 export const HARDWARE_ITEMS = [
+  ...['CPU','GPU','RAM','PSU','Cooler'].map((cat, index) => {
+    const part = HARDWARE.frost.parts[cat.toLowerCase()];
+    return { id: 'frost-' + cat.toLowerCase(), cat, tier: 'frost', name: part.name,
+      price: [2950000, 4950000, 1820000, 1190000, 790000][index],
+      stats: (part.capacity || part.watts) + 'W · perf ' + part.perf };
+  }),
   { id: 'cpu-i3-12100f', cat: 'CPU', tier: 'budget', name: 'Intel Core i3-12100F', price: 1250000, stats: '4C/8T · 58W · perf 38' },
   { id: 'cpu-r5-5600', cat: 'CPU', tier: 'mid', name: 'AMD Ryzen 5 5600', price: 2350000, stats: '6C/12T · 65W · perf 58' },
   { id: 'cpu-i7-13700k', cat: 'CPU', tier: 'high', name: 'Intel Core i7-13700K', price: 5200000, stats: '16C/24T · 125W · perf 82' },
@@ -427,6 +443,9 @@ export const BUILD_ITEMS = [...HARDWARE_ITEMS,
   { cat: 'Case', tier: 'budget', name: 'Sand • Classic', price: 150000 },
   { cat: 'Case', tier: 'mid', name: 'Graphite • Airflow', price: 250000 },
   { cat: 'Case', tier: 'high', name: 'Pearl • Aurora RGB', price: 400000 },
+  { cat: 'Case', tier: 'cedar', name: 'Cedar • Studio Wood', price: 320000 },
+  { cat: 'Case', tier: 'blade', name: 'Blade • Stealth ARGB', price: 490000 },
+  { cat: 'Case', tier: 'reef', name: 'Reef • Panorama RGB', price: 680000 },
 ];
 export const BUILD_CATS = [...new Set(BUILD_ITEMS.map(item => item.cat))];
 
@@ -448,11 +467,12 @@ export function buildError(order) {
   const c = order.config;
   if (!c || !BUILD_CATS.every(cat => BUILD_ITEMS.some(i => i.cat === cat && i.tier === c[cat]))) return 'Pilih semua komponen.';
   if (buildPayoutFor(order) > order.budget * 1e6) return 'Melebihi anggaran pelanggan.';
-  if (c.CPU === 'mid' && c.RAM === 'high') return 'Ryzen 5 5600 perlu DDR4.';
+  if (['mid','frost'].includes(c.CPU) && c.RAM === 'high') return 'Ryzen / Ryzeno perlu DDR4.';
   if (c.CPU === 'high' && c.Cooler === 'budget') return 'Core i7 perlu Tower atau AIO.';
   const hw = orderHardware(order);
   if (Math.round(hw.wattage * 1.32) > hw.psuCapacity) return 'Pilih PSU lebih kuat.';
-  if (orderHardwareTier(order) === 'high' && (c.GPU === 'budget' || ![c.Case, c.RAM, c.Cooler].includes('high'))) return 'Gaming perlu RTX dan RGB.';
+  const rgb = ['high','blade','reef'].includes(c.Case) || c.RAM === 'high' || c.Cooler === 'high';
+  if (orderHardwareTier(order) === 'high' && (c.GPU === 'budget' || !rgb)) return 'Gaming perlu RTX dan RGB.';
   return '';
 }
 
@@ -515,6 +535,7 @@ export function defaultState(mode = gameMode) {
     dayOfWeekIndex: 0,
     gameTimeMinutes: DAY_START_MINUTES,
     customersServed: 0,
+    returningGuests: [],
     totalEarned: 0,
     repairsDone: 0,
     buildsDone: 0,
@@ -825,6 +846,7 @@ function loadGame(mode = gameMode) {
     const fresh = defaultState(mode);
     const merged = { ...fresh, ...parsed };
     merged.gameMode = mode;
+    merged.returningGuests = Array.isArray(parsed.returningGuests) ? parsed.returningGuests.slice(-24) : [];
     merged.router = { ...fresh.router, ...(parsed.router || {}) };
     merged.upgrades = { ...fresh.upgrades, ...(parsed.upgrades || {}) };
     merged.inventory = { ...fresh.inventory, ...(parsed.inventory || {}) };
@@ -920,8 +942,10 @@ export function saveGame() {
     if (gameMode === 'career') state.lastActiveTimestamp = Date.now();
     state.gameMode = gameMode;
     localStorage.setItem(getSaveKey(), JSON.stringify(state));
+    return true;
   } catch (error) {
     console.warn('Save gagal disimpan.', error);
+    return false;
   }
 }
 
@@ -1216,6 +1240,18 @@ export function stationHasFreeBooth() {
 }
 
 const CUSTOMER_TYPES = {
+  loyal: {
+    label: 'Langganan', icon: '⭐', color: '#995416', session: 1.25,
+    hint: 'Kembali ke bilik favorit. Tip ekstra 15% jika kebahagiaan di atas 80%.',
+  },
+  student: {
+    label: 'Pelajar', icon: '📚', color: '#2766a2', session: .75,
+    hint: 'Mengerjakan tugas sebentar dan lebih suka bilik reguler.',
+  },
+  esports: {
+    label: 'Pro Player', icon: '🏆', color: '#893470', session: 1.5,
+    hint: 'Latihan panjang. Memilih bilik VIP atau Rig Custom jika tersedia.',
+  },
   regular: {
     label: 'Reguler', icon: '🎮', color: '#236e61', session: 1,
     hint: 'Main santai. Layani pesanan agar pelanggan tetap senang.',
@@ -1237,14 +1273,17 @@ export function customerProfile(customer) {
 
 export function makeCustomer() {
   const roll = Math.random();
-  const type = roll < 0.2 ? 'youtuber' : roll < 0.4 ? 'streamer' : 'regular';
+  const available = state.returningGuests.filter(guest => !state.stations.some(s => s.customer?.name === guest.name));
+  const guest = roll >= .8 && available.length ? randPick(available) : null;
+  const type = guest ? 'loyal' : roll < .2 ? 'youtuber' : roll < .4 ? 'streamer'
+    : roll < .6 ? 'regular' : roll < .7 ? 'student' : roll < .8 ? 'esports' : 'regular';
   const profile = CUSTOMER_TYPES[type];
   const female = Math.random() < 0.3;
   const gender = female ? 'female' : 'male';
   const looks = makeCustomerLook(gender);
   if (type !== 'regular') {
     looks.shirt = profile.color;
-    looks.accessory = 'headset';
+    looks.accessory = type === 'student' ? 'glasses' : 'headset';
   }
   const name = randPick(female ? FEMALE_NAMES : MALE_NAMES);
   const chairBonus = decorVisible('chairs') ? 22 : 0;
@@ -1254,6 +1293,8 @@ export function makeCustomer() {
     type,
     name,
     ...looks,
+    ...(guest || {}),
+    visits: (guest?.visits || 0) + 1,
     happiness: 100,
     patience: 100,
     elapsed: 0,
@@ -1638,8 +1679,18 @@ export function settleCustomer(station, satisfaction) {
     ? Math.round(station.income * tipRate * priceFairness(station))
     : 0;
   const happyCreator = satisfaction > 80 && bill > 0;
+  if (bill > 0 && ['regular', 'loyal'].includes(customer.type)) {
+    state.returningGuests = state.returningGuests.filter(g => g.name !== customer.name);
+    if (satisfaction > 80) {
+      const { name, gender, shirt, hair, skin, hairStyle, accessory, visits } = customer;
+      state.returningGuests.push({ name, gender, shirt, hair, skin, hairStyle, accessory,
+        visits: visits || 1, favorite: customer.favorite || station.id });
+      if (state.returningGuests.length > 24) state.returningGuests.shift();
+    }
+  }
   const streamTip = happyCreator && customer.type === 'streamer' ? Math.round(station.income * 0.2) : 0;
-  const bonus = tip + streamTip + (customer.orderServed ? 120 : 0);
+  const loyaltyTip = happyCreator && customer.type === 'loyal' ? Math.round(bill * .15) : 0;
+  const bonus = tip + streamTip + loyaltyTip + (customer.orderServed ? 120 : 0);
   addCash(bonus, { category: 'Billing Sewa PC', description: `Tip & pesanan · ${customer.name} (${customerProfile(customer).label})` });
   if (happyCreator && customer.type === 'youtuber') state.reputation = Math.min(5, state.reputation + 0.08);
   leaveStation(station, satisfaction > 30 ? 'happy' : 'sad');

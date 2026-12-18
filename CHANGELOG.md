@@ -2,6 +2,22 @@
 
 Semua perubahan penting proyek **Warnet & Rakit PC Simulator**. Versi mengikuti penomoran rilis yang dipakai di menu **Update Log** dalam game; isi tiap versi dirangkum dari riwayat commit Git dan fitur yang benar-benar terpasang.
 
+## [v1.7.0] - 2026-12-18
+
+- Tiga casing baru melengkapi enam pilihan. Cedar memiliki kisi kayu, Blade memakai panel bersudut dengan aksen dua warna, dan Reef memiliki ruang samping berkaca dengan tiga kipas RGB.
+- Seri Frost menghadirkan CPU Ryzeno, GPU GeoForce, RAM Glacier, PSU Polar, dan pendingin Blizzard dua menara. Pilihan memengaruhi harga, performa, konsumsi daya, dan panas rakitan.
+- Pelajar memilih bilik reguler untuk sesi pendek. Pro Player mengutamakan VIP atau Rig Custom untuk sesi latihan panjang.
+- Pelanggan reguler yang membayar dan pulang dengan kebahagiaan di atas 80% dapat kembali sebagai Langganan. Mereka mengingat bilik favorit dan memberi tip tambahan 15% jika tetap puas.
+- Musik instrumental santai mulai saat masuk permainan. Menu Atur menyediakan sakelar musik dan tombol Simpan & Kembali ke Menu.
+- Rambut karyawan tidak lagi menutupi pipi.
+
+## [v1.6.1] - 2026-12-18
+
+- Teknisi memperbaiki PC otomatis. Minigame mie dan es teh memberi bonus jika tiga langkah tepat waktu.
+- Pemain bisa memilih komponen sesuai anggaran, melihat baki dari atas, dan membuka panduan komponen.
+- Tersedia opsi bahasa Inggris, zoom dua jari dan kontrol untuk menciutkan antarmuka di HP.
+- Bantuan menyediakan tiga slot penyimpanan manual per mode dan opsi Urungkan. Font dan Three.js tersedia lokal.
+
 ## [v1.6.0] - 2026-12-18
 
 - Tema Pantai Tropis menyatukan layar pembuka, logo, menu permainan, dan lingkungan isometrik.

@@ -18,6 +18,40 @@ function setup() {
   return Object.assign(state.stations[0], { owned: true, hasPC: true, condition: 100 });
 }
 
+test('langganan kembali dengan tampilan dan bilik favorit serta mendapat bonus saat puas', async t => {
+  const station = setup();
+  const random = t.mock.method(Math, 'random', () => .5);
+  const visitor = makeCustomer();
+  seatCustomer(station, visitor);
+  station.income = 10000;
+  const base = settleCustomer(station, 90);
+  const loaded = await import('../src/state.js?loyal');
+  assert.equal(loaded.state.returningGuests[0].name, visitor.name);
+  random.mock.mockImplementation(() => .91);
+  const next = makeCustomer();
+  assert.equal(next.type, 'loyal');
+  assert.equal(next.name, visitor.name);
+  assert.equal(next.hairStyle, visitor.hairStyle);
+  assert.equal(next.favorite, station.id);
+  assert.equal(next.visits, 2);
+  seatCustomer(station, next);
+  assert.notEqual(makeCustomer().type, 'loyal');
+  station.income = 10000;
+  assert.equal(settleCustomer(station, 90), base + 1500);
+});
+
+test('pelajar punya sesi lebih pendek daripada pro player', t => {
+  setup();
+  const random = t.mock.method(Math, 'random', () => .5);
+  random.mock.mockImplementationOnce(() => .65);
+  const student = makeCustomer();
+  random.mock.mockImplementationOnce(() => .75);
+  const pro = makeCustomer();
+  assert.equal(student.type, 'student');
+  assert.equal(pro.type, 'esports');
+  assert.ok(student.duration < pro.duration);
+});
+
 test('tipe, durasi, dan atribut pelanggan ditentukan saat datang', t => {
   setup();
   const random = t.mock.method(Math, 'random', () => 0.5);

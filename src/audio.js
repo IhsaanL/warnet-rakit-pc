@@ -5,7 +5,12 @@ class SoundKit {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.enabled = localStorage.getItem(STORAGE_KEY) !== 'off';
+    this.enabled = true;
+    this.music = true;
+    try {
+      this.enabled = localStorage.getItem(STORAGE_KEY) !== 'off';
+      this.music = localStorage.getItem('warnet-music') !== 'off';
+    } catch { /* use defaults for private browsing */ }
     this.lastAt = new Map();
   }
 
@@ -19,11 +24,61 @@ class SoundKit {
     try {
       this.ctx = new Ctx();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.2;
+      this.master.gain.value = this.enabled ? 0.2 : 0;
       this.master.connect(this.ctx.destination);
     } catch (error) {
       console.warn('Audio tidak tersedia.', error);
     }
+  }
+
+  // Eight bars of electric piano, soft bass and a syncopated melody at 74 BPM.
+  startMusic() {
+    this.init();
+    if (!this.master || this.musicTimer) return;
+    const ctx = this.ctx;
+    const bus = this.musicBus = ctx.createGain();
+    bus.gain.value = this.music ? 1 : 0;
+    bus.connect(this.master);
+    const chords = [[41,57,60,64,67],[40,55,59,62,67],[38,53,57,60,64],[43,53,57,60,62],
+      [36,52,55,59,62],[45,55,59,60,64],[38,53,57,60,65],[43,53,57,59,64]];
+    const melody = [76,0,72,74,0,76,0,79, 0,0,74,0,71,0,0,0,
+      69,0,72,0,76,0,74,72, 0,0,69,71,0,67,0,0];
+    const beat = 60 / 74;
+    let tick = 0, next = ctx.currentTime + .06;
+    function note(midi, at, length, volume) {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(volume, at + .04);
+      gain.gain.exponentialRampToValueAtTime(.0001, at + length);
+      osc.connect(gain).connect(bus);
+      osc.start(at);
+      osc.stop(at + length);
+    }
+    this.musicTimer = setInterval(() => {
+      if (!this.enabled || !this.music || document.hidden || ctx.state !== 'running') {
+        next = ctx.currentTime + .06;
+        return;
+      }
+      next = Math.max(next, ctx.currentTime + .01);
+      while (next < ctx.currentTime + .3) {
+        const chord = chords[Math.floor(tick / 8) % chords.length];
+        if (tick % 8 === 0) {
+          note(chord[0], next, 3.5, .28);
+          chord.slice(1).forEach((key, i) => note(key, next + i*.048, 4, .105));
+        }
+        if (tick % 8 === 5) note(chord[0]+7, next, 1.3, .15);
+        const key = melody[tick % melody.length];
+        if (key) note(key, next, 1.55, .125);
+        next += beat * (tick++ % 2 ? .46 : .54);
+      }
+    }, 100);
+  }
+
+  setMusic(value) {
+    this.music = value;
+    try { localStorage.setItem('warnet-music', value ? 'on' : 'off'); } catch { /* session only */ }
+    this.musicBus?.gain.setTargetAtTime(value ? 1 : 0, this.ctx.currentTime, .08);
   }
 
   setEnabled(value) {

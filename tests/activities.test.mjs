@@ -10,6 +10,20 @@ const { state, defaultState, BUILD_CATS, buildError, orderHardware, buildPayoutF
   acceptBuildOrder, completeBuildOrder, hireStaff, dailyWages, saveGame } = await import('../src/state.js');
 const { Warnet2D } = await import('../src/warnet2d.js');
 
+test('Frost mendukung DDR4 dan casing RGB baru untuk pesanan gaming', () => {
+  const order = defaultState('career').buildOrders[1];
+  const config = Object.fromEntries(BUILD_CATS.map(cat => [cat, 'frost']));
+  for (const Case of ['blade', 'reef']) {
+    const draft = { ...order, config: { ...config, Case } };
+    assert.equal(buildError(draft), '');
+    assert.equal(orderHardware(draft).psuCapacity, 700);
+    assert.equal(orderHardware(draft).wattage, 214);
+    draft.config.RAM = 'high';
+    assert.match(buildError(draft), /DDR4/);
+  }
+  assert.match(buildError({ ...order, config: { ...config, Case: 'cedar' } }), /RGB/);
+});
+
 test('rakitan standar sesuai anggaran, pilihan campuran memengaruhi spesifikasi dan tagihan', () => {
   Object.assign(state, defaultState('career'));
   for (const order of state.buildOrders) {

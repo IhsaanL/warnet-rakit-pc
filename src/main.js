@@ -985,7 +985,7 @@ function renderStationPanel(station, refreshBodyOnly = false) {
         </div>
       </div>
       <div class="happiness-track"><div class="happiness-fill" style="width:${happiness}%"></div></div>
-      <p>${profile.hint}</p>`;
+      <p>${customer.type === 'loyal' ? 'Kunjungan ke-' + customer.visits + ' · ' : ''}${profile.hint}</p>`;
     if (customer.order) {
       const patience = Math.max(0, Math.round((customer.order.patience / customer.order.maxPatience) * 100));
       body += `<p>${customer.order.icon} <strong>${customer.order.label}</strong> · ${formatRupiah(customer.order.reward)} · sabar ${patience}%</p>`;
@@ -1589,6 +1589,7 @@ function enterGame(reset) {
     toast(`💾 Save dimuat. ${gameClockLabel()} · ${formatRupiah(state.cash)}.`, 'cash');
   }
   started = true;
+  audio.startMusic();
   lastFrame = performance.now();
   hideTitle();
   audio.play('bell');
@@ -1627,6 +1628,13 @@ dom.btnTimeSpeed?.addEventListener('click', toggleTimeSpeed);
 dom.btnShop?.addEventListener('click', openShop);
 dom.btnFurniture?.addEventListener('click', openFurniture);
 dom.btnManage?.addEventListener('click', openManage);
+$('music-toggle').checked = audio.music;
+$('music-toggle').addEventListener('change', event => audio.setMusic(event.target.checked));
+$('return-menu').addEventListener('click', () => {
+  if (mode === 'workbench' && !confirm(en ? 'Leave the bench? Assembly steps will reset.' : 'Keluar dari meja? Langkah perakitan akan diulang.')) return;
+  if (!saveGame()) return toast(en ? 'Save failed.' : 'Gagal menyimpan progres.', 'bad');
+  window.location.reload();
+});
 dom.btnStaff?.addEventListener('click', openStaff);
 dom.btnGraphics?.addEventListener('click', cycleGraphics);
 dom.btnFloor1?.addEventListener('click', () => switchFloor(1));

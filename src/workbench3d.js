@@ -402,15 +402,15 @@ export class Workbench3D {
     const cooling = c.Cooler || nextTier;
     if (this.coolerStock) this.coolerStock.visible = cooling === 'budget';
     if (this.coolerTower) this.coolerTower.visible = cooling === 'mid';
+    if (this.coolerFrost) this.coolerFrost.visible = cooling === 'frost';
     if (this.coolerAIO) this.coolerAIO.visible = cooling === 'high';
     this.coolerType = cooling === 'high' ? 'aio' : cooling === 'budget' ? 'stock' : 'tower';
     this.hardwareTier = nextTier;
-    // Accent RGB is reserved for the high-end tier.
     const style = c.Case || nextTier;
-    this.caseRgbOn = style === 'high';
+    this.caseRgbOn = ['high', 'blade', 'reef'].includes(style);
     for (const [key, group] of Object.entries(this.shellStyles)) group.visible = key === style;
-    this.shellPaint.color.set({budget: 0xe5c5a0, mid: 0x354358, high: 0xe7f2ff}[style]);
-    this.railPaint.color.set({budget: 0x895538, mid: 0x60caba, high: 0xc3a8fe}[style]);
+    this.shellPaint.color.set({budget: 0xe5c5a0, mid: 0x354358, high: 0xe7f2ff, cedar: 0x393635, blade: 0x212637, reef: 0xeaffff}[style]);
+    this.railPaint.color.set({budget: 0x895538, mid: 0x60caba, high: 0xc3a8fe, cedar: 0xd09052, blade: 0x48436a, reef: 0x94d4df}[style]);
     if (this.caseStrip) this.caseStrip.visible = this.caseRgbOn;
     if (this.caseUnderLight) this.caseUnderLight.intensity = this.caseRgbOn ? 0.8 : 0;
     this.renderSpec();
@@ -1251,8 +1251,46 @@ export class Workbench3D {
     this.shellPaint = shell;
     this.railPaint = accent;
     const classic = new THREE.Group(), airflow = new THREE.Group(), aurora = new THREE.Group();
-    this.shellStyles = { budget: classic, mid: airflow, high: aurora };
-    g.add(classic, airflow, aurora);
+    const cedar = new THREE.Group(), blade = new THREE.Group(), reef = new THREE.Group();
+    this.shellStyles = { budget: classic, mid: airflow, high: aurora, cedar, blade, reef };
+    g.add(...Object.values(this.shellStyles));
+    // The service side faces +Z. Keep the intake features to the right of the sockets.
+    const wood = this.mat(0xe3a062, { roughness: .75 });
+    this.rounded(cedar, .105, .8, .81, .367, .4, 0, trim, .04, 3);
+    for (let i = 0; i < 13; i++) {
+      this.rounded(cedar, .032, .68, .032, .426, .42, -.36+i*.06, wood, .008, 2);
+    }
+    for (const y of [.05,.771]) this.rounded(cedar,.78,.065,.07,.047,y,.38,wood,.025,3);
+    this.rounded(cedar,.14,.73,.052,.371,.407,.393,wood,.016,2);
+    for (let i=0;i<4;i++) this.rounded(cedar,.014,.59,.01,.33+i*.027,.42,.42,trim,.004,1);
+
+    const neon = color => new THREE.MeshBasicMaterial({color, toneMapped:false});
+    this.rounded(blade,.154,.83,.78,.394,.414,0,shell,.025,2).rotation.z = .105;
+    for (const side of [-1,1]) {
+      const panel = this.rounded(blade,.18,.446,.055,.407,.417+side*.2,.39,accent,.015,2);
+      panel.rotation.z = side*.32;
+      const strip = this.rounded(blade,.016,.432,.014,.35,.417+side*.2,.426,
+        neon(side === 1 ? 0xec68ff : 0x46f5ff),.006,2);
+      strip.rotation.z = side*.32;
+    }
+    for (let i=0;i<8;i++) this.rounded(blade,.04,.04,.6,.35+i*.011,.738-i*.084,0,trim,.01,1);
+    this.rounded(blade,.63,.055,.16,0,.818,-.18,shell,.02,2).rotation.z=.075;
+
+    // Panoramic side chamber with a glass return and three illuminated intake fans.
+    for (const y of [.028,.783]) this.rounded(reef,.96,.055,.83,.144,y,0,shell,.018,2);
+    this.rounded(reef,.29,.73,.04,.47,.403,-.376,shell,.012,2);
+    const glass = new THREE.MeshStandardMaterial({color:0x9ceaff, transparent:true, opacity:.16,
+      roughness:.14, depthWrite:false, side:THREE.DoubleSide});
+    this.rounded(reef,.012,.738,.795,.61,.406,0,glass,.003,1);
+    this.rounded(reef,.29,.738,.012,.47,.406,.394,glass,.003,1);
+    for (const [i,color] of [0x56ebff,0xc595ff,0xff8fab].entries()) {
+      const fan = this.makeFan(.223,0xbdd9eb);
+      fan.position.set(.47,.174+i*.231,.22);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(.091,.008,8,36),neon(color));
+      ring.position.z = .035;
+      fan.add(ring);
+      reef.add(fan);
+    }
     // Separate outer panels leave the service opening and all sockets accessible.
     for (let i = 0; i < 9; i++) {
       this.rounded(classic, .027, .61, .045, -.354, .4, -.3+i*.073, accent, .009, 2);
@@ -1535,6 +1573,10 @@ export class Workbench3D {
     this.cpuVariants.budget = buildVariant('budget');
     this.cpuVariants.mid = buildVariant('mid');
     this.cpuVariants.high = buildVariant('high');
+    const frost = this.cpuVariants.frost = buildVariant('frost');
+    for (const x of [-.03,.03]) {
+      this.rounded(frost,.011,.055,.012,x,0,.017,this.mat(0x9adfff),.003,2);
+    }
     Object.values(this.cpuVariants).forEach((v) => { v.visible = false; });
     this.cpuVariants.mid.visible = true;
     return group;
@@ -1617,6 +1659,17 @@ export class Workbench3D {
     towerFan.position.set(0, 0.16, 0.091);
     tower.add(towerFan);
     this.coolerTowerFan = towerFan;
+    const frost = this.coolerFrost = new THREE.Group();
+    group.add(frost);
+    const ice = this.mat(0xe1f5ff, {metalness:.36});
+    this.rounded(frost,.22,.043,.16,0,.02,0,towerBaseMat,.008,2);
+    for (const x of [-.072,.072]) {
+      this.cylinder(frost,.014,.014,.24,x,.13,0,pipeMat,10);
+      for (let i=0;i<10;i++) this.rounded(frost,.127,.012,.14,x,.065+.02*i,0,ice,.004,1);
+      const fan = this.makeFan(.124,0x8dd9ef);
+      fan.position.set(x,.164,.083);
+      frost.add(fan);
+    }
 
     // 3) High: AIO with pump block flush on CPU, curved sleeved tubes, top radiator + 3 fans.
     const aio = new THREE.Group();
@@ -1695,6 +1748,11 @@ export class Workbench3D {
           const spd = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.014, 0.003), this.mat(0xd7d2c2, { roughness: 0.8 }));
           spd.position.set(0, 0.078, 0.020);
           stick.add(spd);
+        } else if (tier === 'frost') {
+          this.rounded(stick,.028,.192,.042,0,.008,0,this.mat(0xd9efff),.004,2);
+          for (let k=0;k<6;k++) {
+            this.rounded(stick,.03,.015,.014,0,-.057+k*.028,.023,this.mat(0x328fb7),.003,1);
+          }
         } else if (tier === 'mid') {
           // Angled brushed-aluminium heatsink with chevron ridges and slanted cap.
           const heatMat = this.mat(HW.brushed, { roughness: 0.3, metalness: 0.62 });
@@ -1748,6 +1806,7 @@ export class Workbench3D {
     this.ramVariants.budget = buildKit('budget');
     this.ramVariants.mid = buildKit('mid');
     this.ramVariants.high = buildKit('high');
+    this.ramVariants.frost = buildKit('frost');
     this.ramVariants.budget.visible = false;
     this.ramVariants.high.visible = false;
     // keep the fix-ram animation targeting the visible kit's sticks
@@ -1768,7 +1827,7 @@ export class Workbench3D {
     const buildVariant = (tier, length, fanCount) => {
       const v = new THREE.Group();
       group.add(v);
-      const shroudColor = tier === 'high' ? 0x1c2023 : tier === 'mid' ? 0x262a2e : 0x33383c;
+      const shroudColor = tier === 'frost' ? 0xf3fbff : tier === 'high' ? 0x1c2023 : tier === 'mid' ? 0x262a2e : 0x33383c;
       this.rounded(v, length, 0.05, 0.24, 0, 0, 0, this.mat(shroudColor, { roughness: 0.5, metalness: 0.32 }), 0.014, 2);
       this.rounded(v, length - 0.02, 0.032, 0.215, 0, 0.034, 0.004, this.mat(HW.gunmetal, { roughness: 0.56, metalness: 0.24 }), 0.012, 2);
       // tier accents: budget = flat, mid = twin fins, high = angular RGB fins
@@ -1795,6 +1854,11 @@ export class Workbench3D {
         const fan = this.makeFan(fanCount === 1 ? 0.15 : fanCount === 2 ? 0.13 : 0.125, HW.fanFrame);
         fan.rotation.x = -Math.PI / 2;
         fan.position.set(startX + i * spacing, 0.054, 0.012);
+        if (tier === 'frost') {
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(.058,.006,8,8),this.mat(0x73d8ff));
+          rim.position.z = .033;
+          fan.add(rim);
+        }
         v.add(fan);
         this.gpuFans.push(fan);
       }
@@ -1832,6 +1896,7 @@ export class Workbench3D {
     this.gpuVariants.budget = buildVariant('budget', 0.32, 1);
     this.gpuVariants.mid = buildVariant('mid', 0.44, 2);
     this.gpuVariants.high = buildVariant('high', 0.54, 3);
+    this.gpuVariants.frost = buildVariant('frost', .39, 2);
     this.gpuPowerPort = this.gpuVariants.mid.userData.powerPort;
     return group;
   }
@@ -1850,7 +1915,12 @@ export class Workbench3D {
       const v = new THREE.Group();
       group.add(v);
       const high = tier === 'high';
-      const bodyColor = high ? 0x22262a : tier === 'mid' ? 0x2b3033 : 0x7a8287;
+      const bodyColor = tier === 'frost' ? 0xe5f6ff : high ? 0x22262a : tier === 'mid' ? 0x2b3033 : 0x7a8287;
+      if (tier === 'frost') {
+        for (const x of [-.124,.124]) {
+          for (let i=0;i<5;i++) this.rounded(v,.054,.009,.013,x,.082,-.08+i*.04,this.mat(0x308eb5),.003,1);
+        }
+      }
       const grilleColor = high ? 0x0f1113 : 0x1a1d20;
       // Budget is plain matte steel; premium units use a darker coated finish.
       this.rounded(v, 0.35, 0.16, 0.27, 0, 0, 0,
@@ -1963,6 +2033,7 @@ export class Workbench3D {
     this.psuVariants.budget = buildVariant({ tier: 'budget', modular: false, capacity: 450, cert: '80+ BRONZE' });
     this.psuVariants.mid = buildVariant({ tier: 'mid', modular: true, capacity: 650, cert: '80+ BRONZE' });
     this.psuVariants.high = buildVariant({ tier: 'high', modular: true, capacity: 750, cert: '80+ GOLD' });
+    this.psuVariants.frost = buildVariant({ tier:'frost', modular:true, capacity:700, cert:'80+ GOLD' });
     this.psuPorts = this.psuVariants.mid.userData.ports;
     Object.values(this.psuVariants).forEach((variant) => {
       variant.userData.ports.forEach((port, i) => { if (i < 3) this.addPickable(port, 'cable'); });

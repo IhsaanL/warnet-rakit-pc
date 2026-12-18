@@ -3,6 +3,11 @@ try { en = localStorage.getItem('warnet.language') === 'en'; } catch { /* privat
 
 // Match full instructions before shorter labels, including labels in generated panels.
 const phrases = {
+  'Musik Santai': 'Chill music', 'Simpan & Kembali ke Menu': 'Save & return to menu',
+  'Kunjungan ke-': 'Visit #', 'Pelajar': 'Student', 'Langganan': 'Regular guest',
+  'Kembali ke bilik favorit. Tip ekstra 15% jika kebahagiaan di atas 80%.': 'Returns to a favorite booth. Adds a 15% tip above 80% happiness.',
+  'Mengerjakan tugas sebentar dan lebih suka bilik reguler.': 'Short study session. Prefers regular booths.',
+  'Latihan panjang. Memilih bilik VIP atau Rig Custom jika tersedia.': 'Long practice session. Prefers VIP booths or custom PCs.',
   'Mode Sandbox aktif. Kas melimpah, semua part & upgrade terbuka.': 'Sandbox active. All parts and upgrades unlocked.',
   'Mode Karir aktif. Save Karir kamu aman dan terpisah.': 'Career active. Your career save is separate.',
   'Sandbox siap. Kas Rp 999.999.999, semua part & upgrade terbuka!': 'Sandbox ready. Rp 999.999.999 and all upgrades unlocked!',
@@ -61,7 +66,7 @@ const phrases = {
   'PC buat warnet, harus adem, awet, dan gampang diservis.': 'A cool, durable café PC that is easy to service.',
   'Yang penting nyala, cepat, dan kabelnya nggak semrawut.': 'Fast startup and tidy cables, please.',
   'Melebihi anggaran pelanggan.': 'Over customer budget.', 'Pilih PSU lebih kuat.': 'Choose a more powerful PSU.',
-  'Ryzen 5 5600 perlu DDR4.': 'Ryzen 5 5600 requires DDR4.', 'Gaming perlu RTX dan RGB.': 'Gaming requires RTX and RGB.',
+  'Ryzen / Ryzeno perlu DDR4.': 'Ryzen / Ryzeno requires DDR4.', 'Gaming perlu RTX dan RGB.': 'Gaming requires RTX and RGB.',
   'Core i7 perlu Tower atau AIO.': 'Core i7 requires a tower cooler or AIO.',
   'Rekrut banyak karyawan per peran. Gaji dipotong otomatis pukul 00:00 dan tercatat di Keuangan.': 'Hire multiple staff per role. Wages are deducted at midnight and logged in Finance.',
   'Menagih pembayaran, mengantar pesanan, dan mencegat pelanggan yang kabur tanpa bayar.': 'Collects payments, delivers orders and stops customers leaving without paying.',

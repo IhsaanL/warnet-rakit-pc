@@ -575,7 +575,9 @@ export class Warnet2D {
       return;
     }
     const customer = makeCustomer();
-    const preferred = customer.type === 'youtuber' ? empty.filter(s => s.customRig || s.tier === 'vip') : [];
+    const preferred = customer.type === 'loyal' ? empty.filter(s => s.id === customer.favorite)
+      : customer.type === 'student' ? empty.filter(s => s.tier !== 'vip')
+      : ['youtuber', 'esports'].includes(customer.type) ? empty.filter(s => s.customRig || s.tier === 'vip') : [];
     const station = pick(preferred.length ? preferred : empty);
     customer.walk = 0;
     customer.orderTimer = rand(9, 24) * (state.upgrades.snack ? 0.8 : 1) / clamp(traffic, 0.7, 1.3);
@@ -3278,10 +3280,6 @@ export class Warnet2D {
     ctx.beginPath(); ctx.arc(base.x, base.y - 49 + bob, 10, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = roleStyle.hair;
     ctx.beginPath(); ctx.arc(base.x, base.y - 51 + bob, 10.5, Math.PI, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(base.x - 8, base.y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#74452f';
-    ctx.beginPath(); ctx.arc(base.x - 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(base.x + 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
     drawFace(ctx, base.x, base.y-49+bob, now, true, role === 'teknisi');
     if (role === 'operator' || role === 'security') {
       const capColor = role === 'security' ? '#2f3a55' : '#5d89c2';
