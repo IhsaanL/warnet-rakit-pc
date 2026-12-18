@@ -187,6 +187,10 @@ export const HARDWARE_ITEMS = [
 
 export const STAFF_TYPES = [
   {
+    id: 'teknisi', emoji: '🛠️', name: 'Teknisi PC', fee: 850000, wage: 110000,
+    desc: 'Otomatis memperbaiki PC mati dan gangguan hardware atau software dalam 12 detik.',
+  },
+  {
     id: 'kasir', emoji: '🧑‍💼', name: 'Kasir', fee: 450000, wage: 60000,
     desc: 'Menagih pembayaran, mengantar pesanan, dan mencegat pelanggan yang kabur tanpa bayar.',
   },
@@ -419,13 +423,44 @@ const BUILD_TEMPLATES = [
 ];
 
 const BUILD_LABOR = { budget: 150000, mid: 600000, high: 1100000 };
-const BUILD_PART_CATS = new Set(['CPU', 'GPU', 'RAM', 'PSU', 'Cooler']);
+export const BUILD_ITEMS = [...HARDWARE_ITEMS,
+  { cat: 'Case', tier: 'budget', name: 'Sand • Classic', price: 150000 },
+  { cat: 'Case', tier: 'mid', name: 'Graphite • Airflow', price: 250000 },
+  { cat: 'Case', tier: 'high', name: 'Pearl • Aurora RGB', price: 400000 },
+];
+export const BUILD_CATS = [...new Set(BUILD_ITEMS.map(item => item.cat))];
+
+export function orderHardware(order) {
+  const tiers = order.config;
+  if (!tiers) return HARDWARE[orderHardwareTier(order)];
+  const parts = {};
+  for (const cat of BUILD_CATS) {
+    if (cat === 'Case') continue;
+    const key = cat.toLowerCase();
+    parts[key] = HARDWARE[tiers[cat]].parts[key];
+  }
+  const sum = key => Object.values(parts).reduce((n, part) => n + part[key], 0);
+  return { parts, label: BUILD_ITEMS.find(i => i.cat === 'Case' && i.tier === tiers.Case).name,
+    performanceScore: sum('perf'), wattage: sum('watts'), heatOutput: sum('heat'), psuCapacity: parts.psu.capacity };
+}
+
+export function buildError(order) {
+  const c = order.config;
+  if (!c || !BUILD_CATS.every(cat => BUILD_ITEMS.some(i => i.cat === cat && i.tier === c[cat]))) return 'Pilih semua komponen.';
+  if (buildPayoutFor(order) > order.budget * 1e6) return 'Melebihi anggaran pelanggan.';
+  if (c.CPU === 'mid' && c.RAM === 'high') return 'Ryzen 5 5600 perlu DDR4.';
+  if (c.CPU === 'high' && c.Cooler === 'budget') return 'Core i7 perlu Tower atau AIO.';
+  const hw = orderHardware(order);
+  if (Math.round(hw.wattage * 1.32) > hw.psuCapacity) return 'Pilih PSU lebih kuat.';
+  if (orderHardwareTier(order) === 'high' && (c.GPU === 'budget' || ![c.Case, c.RAM, c.Cooler].includes('high'))) return 'Gaming perlu RTX dan RGB.';
+  return '';
+}
 
 /* Customer budget covers the parts; labor is the player's actual build margin. */
 export function buildPartsCost(order) {
   const tier = orderHardwareTier(order);
-  return HARDWARE_ITEMS
-    .filter((part) => part.tier === tier && BUILD_PART_CATS.has(part.cat))
+  return BUILD_ITEMS
+    .filter((part) => part.tier === (order.config?.[part.cat] ?? tier))
     .reduce((sum, part) => sum + part.price, 0);
 }
 
@@ -485,7 +520,7 @@ export function defaultState(mode = gameMode) {
     buildsDone: 0,
     warnetName: 'Warnet Cozy',
     pricing: { ...BASE_PRICES },
-    staff: { kasir: 0, operator: 0, security: 0 },
+    staff: { kasir: 0, operator: 0, security: 0, teknisi: 0 },
     decorOff: {},
     expansions: { side: false, floor2: false },
     stations: makeStations(),
@@ -756,9 +791,9 @@ function simulateOffline(merged, elapsedMs, now) {
 function normalizeStaff(raw, fresh) {
   const next = { ...fresh };
   if (!raw || typeof raw !== 'object') return next;
-  const numeric = ['kasir', 'operator', 'security'].some((role) => typeof raw[role] === 'number');
+  const numeric = Object.keys(fresh).some((role) => typeof raw[role] === 'number');
   if (numeric) {
-    ['kasir', 'operator', 'security'].forEach((role) => {
+    Object.keys(fresh).forEach((role) => {
       next[role] = Math.max(0, Math.min(20, Math.round(Number(raw[role]) || 0)));
     });
     return next;
@@ -887,6 +922,47 @@ export function saveGame() {
     localStorage.setItem(getSaveKey(), JSON.stringify(state));
   } catch (error) {
     console.warn('Save gagal disimpan.', error);
+  }
+}
+
+// Manual saves are independent of the autosave and scoped to the active mode.
+function checkpointKey(slot) {
+  if (![1, 2, 3, 'undo'].includes(slot)) throw new Error('Invalid slot');
+  return getSaveKey() + ':checkpoint:' + slot;
+}
+
+export function readCheckpoint(slot) {
+  const raw = localStorage.getItem(checkpointKey(slot));
+  if (!raw) return null;
+  const save = JSON.parse(raw);
+  if (save?.version !== SAVE_VERSION || save.gameMode !== gameMode ||
+      !Array.isArray(save.stations) || !Number.isFinite(save.cash) || !Number.isFinite(save.day)) {
+    throw new Error('Invalid checkpoint');
+  }
+  return save;
+}
+
+export function writeCheckpoint(slot) {
+  const now = Date.now();
+  const snapshot = { ...state, gameMode, activeOrderId: null, offlineReport: null,
+    savedAt: now, lastActiveTimestamp: now };
+  localStorage.setItem(checkpointKey(slot), JSON.stringify(snapshot));
+}
+
+export function restoreCheckpoint(slot) {
+  const save = readCheckpoint(slot);
+  if (!save) throw new Error('Empty slot');
+  // Refresh both clocks so the restored session does not earn offline income.
+  save.savedAt = save.lastActiveTimestamp = Date.now();
+  const current = JSON.stringify({ ...state, gameMode, savedAt: Date.now(), activeOrderId: null });
+  const previous = localStorage.getItem(checkpointKey('undo'));
+  localStorage.setItem(checkpointKey('undo'), current);
+  try {
+    localStorage.setItem(getSaveKey(), JSON.stringify(save));
+  } catch (error) {
+    if (previous) localStorage.setItem(checkpointKey('undo'), previous);
+    else localStorage.removeItem(checkpointKey('undo'));
+    throw error;
   }
 }
 
@@ -1520,7 +1596,7 @@ export function completeBuildOrder(orderId, quality = 1) {
   const order = state.buildOrders[index];
   const qualityFactor = Math.max(0.6, Math.min(1.2, quality));
   const parts = buildPartsCost(order);
-  const labor = Math.round(buildLaborCost(order) * qualityFactor);
+  const labor = Math.min(Math.round(order.budget * 1e6) - parts, Math.round(buildLaborCost(order) * qualityFactor));
   const payout = parts + labor;
   addCash(parts, { category: 'Pemasukan Lain', description: `Reimbursement sparepart · ${order.title}` });
   addCash(labor, { category: 'Jasa Servis PC', description: `Upah rakit · ${order.title}` });
@@ -1533,9 +1609,14 @@ export function completeBuildOrder(orderId, quality = 1) {
   return { order, payout, parts, labor };
 }
 
-export function acceptBuildOrder(orderId) {
+export function acceptBuildOrder(orderId, config) {
   const order = state.buildOrders.find((entry) => entry.id === orderId);
   if (!order) return null;
+  const tier = orderHardwareTier(order);
+  const selection = config || order.config || Object.fromEntries(BUILD_CATS.map(cat => [cat, tier]));
+  if (buildError({ ...order, config: selection })) return null;
+  order.config = { ...selection };
+  order.payout = buildPayoutFor(order);
   state.activeOrderId = order.id;
   return order;
 }

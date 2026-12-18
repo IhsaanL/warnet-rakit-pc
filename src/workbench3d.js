@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { audio } from './audio.js';
-import { GRAPHICS, getGraphicsQuality, HARDWARE, orderHardwareTier, stationHardwareTier, isSoftwareFaultType, buildLaborCost } from './state.js';
+import { GRAPHICS, getGraphicsQuality, HARDWARE, orderHardware, orderHardwareTier, stationHardwareTier, isSoftwareFaultType, buildLaborCost } from './state.js';
 
 const PALETTE = {
   shell: 0xcfe6dc,
@@ -353,6 +353,7 @@ export class Workbench3D {
   }
 
   hardwareProfile() {
+    if (this.job?.order?.config) return orderHardware(this.job.order);
     return HARDWARE[this.hardwareTier] || HARDWARE.mid;
   }
 
@@ -374,36 +375,42 @@ export class Workbench3D {
 
   applyHardwareTier(tier) {
     const nextTier = ['budget', 'mid', 'high'].includes(tier) ? tier : 'mid';
-    const cpu = this.cpuVariants?.[nextTier];
+    const c = this.job?.order?.config || {};
+    const cpu = this.cpuVariants?.[c.CPU || nextTier];
     if (cpu) {
       Object.values(this.cpuVariants).forEach((variant) => { variant.visible = variant === cpu; });
     }
-    const gpu = this.gpuVariants?.[nextTier] || this.gpuVariants?.mid;
+    const gpu = this.gpuVariants?.[c.GPU || nextTier] || this.gpuVariants?.mid;
     if (gpu) {
       Object.values(this.gpuVariants).forEach((variant) => { variant.visible = variant === gpu; });
       this.gpuFans = [];
       gpu.traverse((child) => { if (child.userData?.rotor) this.gpuFans.push(child); });
       if (gpu.userData.powerPort) this.gpuPowerPort = gpu.userData.powerPort;
     }
-    const ram = this.ramVariants?.[nextTier] || this.ramVariants?.mid;
+    const ram = this.ramVariants?.[c.RAM || nextTier] || this.ramVariants?.mid;
     if (ram) {
       Object.values(this.ramVariants).forEach((variant) => { variant.visible = variant === ram; });
       this.ramSticks = ram.children.slice();
     }
-    const psu = this.psuVariants?.[nextTier] || this.psuVariants?.mid;
+    const psu = this.psuVariants?.[c.PSU || nextTier] || this.psuVariants?.mid;
     if (psu) {
       Object.values(this.psuVariants).forEach((variant) => { variant.visible = variant === psu; });
       this.psuPorts = psu.userData.ports;
       if (psu.userData.led) this.psuLed = psu.userData.led;
       if (psu.userData.fan) this.psuFan = psu.userData.fan;
     }
-    if (this.coolerStock) this.coolerStock.visible = nextTier === 'budget';
-    if (this.coolerTower) this.coolerTower.visible = nextTier === 'mid';
-    if (this.coolerAIO) this.coolerAIO.visible = nextTier === 'high';
-    this.coolerType = nextTier === 'high' ? 'aio' : nextTier === 'budget' ? 'stock' : 'tower';
+    const cooling = c.Cooler || nextTier;
+    if (this.coolerStock) this.coolerStock.visible = cooling === 'budget';
+    if (this.coolerTower) this.coolerTower.visible = cooling === 'mid';
+    if (this.coolerAIO) this.coolerAIO.visible = cooling === 'high';
+    this.coolerType = cooling === 'high' ? 'aio' : cooling === 'budget' ? 'stock' : 'tower';
     this.hardwareTier = nextTier;
     // Accent RGB is reserved for the high-end tier.
-    this.caseRgbOn = nextTier === 'high';
+    const style = c.Case || nextTier;
+    this.caseRgbOn = style === 'high';
+    for (const [key, group] of Object.entries(this.shellStyles)) group.visible = key === style;
+    this.shellPaint.color.set({budget: 0xe5c5a0, mid: 0x354358, high: 0xe7f2ff}[style]);
+    this.railPaint.color.set({budget: 0x895538, mid: 0x60caba, high: 0xc3a8fe}[style]);
     if (this.caseStrip) this.caseStrip.visible = this.caseRgbOn;
     if (this.caseUnderLight) this.caseUnderLight.intensity = this.caseRgbOn ? 0.8 : 0;
     this.renderSpec();
@@ -823,6 +830,7 @@ export class Workbench3D {
 
   setCameraPreset(name) {
     const presets = {
+      tray: { pos: [-1.05, 2.64, 1.55], target: [-1.05, 1, .86] },
       front: { pos: [0.28, 1.78, 2.72], target: [0.24, 1.32, -0.14] },
       back: { pos: [2.6, 1.5, -0.05], target: [0.16, 1.02, -0.12] },
       top: { pos: [0.24, 4.15, 0.82], target: [0.24, 1.18, 0] },
@@ -858,7 +866,7 @@ export class Workbench3D {
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() < 0.0001) direction.set(0.4, 0.35, 1);
     direction.normalize();
-    const distance = clampNum(2.4 + size * 1.5, 2.4, 4.6);
+    const distance = clampNum(.65 + size * 1.8, .75, 3);
     const toPosition = center.clone().addScaledVector(direction, distance);
     this.flyCamera(toPosition, center, 0.58);
     audio.play('click');
@@ -946,10 +954,12 @@ export class Workbench3D {
     rotor.position.z = 0.02;
     const bladeMat = this.mat(HW.fanBlade, { roughness: 0.58, metalness: 0.08 });
     for (let i = 0; i < 6; i += 1) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(size * 0.33, size * 0.07, 0.006), bladeMat);
+      const blade = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), bladeMat);
+      blade.scale.set(size * .19, size * .069, .006);
       blade.position.x = Math.cos((i / 6) * Math.PI * 2) * size * 0.2;
       blade.position.y = Math.sin((i / 6) * Math.PI * 2) * size * 0.2;
-      blade.rotation.z = (i / 6) * Math.PI * 2;
+      blade.rotation.z = (i / 6) * Math.PI * 2 + .46;
+      blade.rotation.x = .32;
       rotor.add(blade);
     }
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.11, size * 0.11, 0.015, 16), this.mat(HW.steel, { metalness: 0.55, roughness: 0.3 }));
@@ -1238,6 +1248,38 @@ export class Workbench3D {
     const accent = this.mat(HW.caseAccent, { roughness: 0.34, metalness: 0.55 });
     const trim = this.mat(HW.softBlack, { roughness: 0.7, metalness: 0.15 });
 
+    this.shellPaint = shell;
+    this.railPaint = accent;
+    const classic = new THREE.Group(), airflow = new THREE.Group(), aurora = new THREE.Group();
+    this.shellStyles = { budget: classic, mid: airflow, high: aurora };
+    g.add(classic, airflow, aurora);
+    // Separate outer panels leave the service opening and all sockets accessible.
+    for (let i = 0; i < 9; i++) {
+      this.rounded(classic, .027, .61, .045, -.354, .4, -.3+i*.073, accent, .009, 2);
+    }
+    this.rounded(classic, .24, .065, .035, -.13, .724, .397, shell, .009, 2);
+    for (const x of [-.24,.24]) {
+      this.rounded(airflow, .065, .08, .54, x, .805, -.07, shell, .025, 2);
+      this.rounded(airflow, .034, .23, .046, x, .14, .403, accent, .009, 2).rotation.z = Math.sign(x)*-.55;
+    }
+    for (const [i, color] of [0x65ffec, 0xa987ff, 0xff89bd].entries()) {
+      const glow = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+      const fan = this.makeFan(.226, 0xe8efff);
+      fan.rotation.x = -Math.PI/2;
+      fan.position.set(0, .809, -.26 + i*.243);
+      aurora.add(fan);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(.09,.008,8,36), glow);
+      rim.position.z = .03;
+      fan.add(rim);
+      this.rounded(aurora, .19, .013, .015, (i-1)*.196, .76, .399, glow, .005, 2);
+    }
+    for (const x of [-.31,.31]) {
+      this.rounded(aurora, .067, .86, .071, x, .426, .36, shell, .025, 3);
+      this.rounded(aurora, .014, .76, .012, x, .435, .397, glowForRail(), .005, 2);
+    }
+    function glowForRail() {
+      return new THREE.MeshBasicMaterial({ color: 0x7affec, toneMapped: false });
+    }
     // feet
     [[-0.25, -0.3], [0.25, -0.3], [-0.25, 0.3], [0.25, 0.3]].forEach(([x, z]) => {
       this.cylinder(g, 0.035, 0.045, 0.025, x, -0.035, z, this.mat(HW.rubber, { roughness: 0.9 }), 10);
@@ -2264,8 +2306,7 @@ export class Workbench3D {
     this.applyHardwareTier(tier);
     const psuStep = this.steps.find((step) => step.action === 'install-psu');
     if (psuStep) {
-      psuStep.label = tier === 'high' ? 'Pasang PSU 750W 80+ Gold Modular'
-        : tier === 'mid' ? 'Pasang PSU 650W 80+ Bronze Modular' : 'Pasang PSU 450W 80+ Bronze';
+      psuStep.label = 'Pasang PSU ' + this.hardwareProfile().parts.psu.name;
     }
     if (job.mode === 'repair') this.setupRepair(job.station);
     else this.setupBuild(job.order);
@@ -2424,13 +2465,13 @@ export class Workbench3D {
     const part = this.parts;
     part.cpu.visible = true;
     part.cpu.position.copy(TRAY.cpu);
-    part.cpu.rotation.set(-0.18, 0, 0);
+    part.cpu.rotation.set(-Math.PI / 2, 0, 0);
     part.cooler.visible = true;
     part.cooler.position.copy(TRAY.cooler);
     part.cooler.scale.setScalar(0.6);
     part.ram.visible = true;
     part.ram.position.copy(TRAY.ram);
-    part.ram.rotation.set(0, 0, 0);
+    part.ram.rotation.set(-Math.PI / 2, 0, -.24);
     this.ramSticks.forEach((stick) => {
       stick.position.y = 0;
       stick.rotation.z = 0;
@@ -3258,6 +3299,7 @@ export class Workbench3D {
     }
 
     const presetButtons = {
+      'wb-cam-tray': 'tray',
       'wb-cam-front': 'front',
       'wb-cam-back': 'back',
       'wb-cam-top': 'top',

@@ -7,15 +7,13 @@
   <meta name="description" content="Warnet & Rakit PC Simulator — kelola warnet cozy dan rakit PC 3D." />
   <title>Warnet &amp; Rakit PC Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🖥️%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/style.css?v=152" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js",
+        "three/addons/geometries/RoundedBoxGeometry.js": "./vendor/three/RoundedBoxGeometry.js"
       }
     }
   </script>
@@ -23,7 +21,8 @@
 <body>
   <div id="title-screen" class="title-screen" role="dialog" aria-modal="true" aria-labelledby="title-heading">
     <div class="title-card">
-      <div class="title-logo" aria-hidden="true"><svg class="ico"><use href="./icons.svg#logo"/></svg></div>
+      <div class="title-logo" aria-hidden="true"><svg class="ico" viewBox="0 0 48 48"><use href="./icons.svg#logo"/></svg></div>
+      <button class="btn btn-chip" data-language>English</button>
       <p class="title-eyebrow">Edisi Pantai Tropis</p>
       <h1 id="title-heading">Warnet &amp; Rakit PC</h1>
       <p class="title-sub">Buka warnet di tepi pantai. Rakit PC pertama, layani pelanggan, lalu bangun lantai VIP milikmu.</p>
@@ -184,6 +183,7 @@
               <button class="btn tool-btn" id="tool-power" data-tool="power" type="button">⚡ Tes Daya</button>
             </div>
             <p id="wb-hint" class="hint">Pilih alat, lalu klik komponen yang menyala di dalam casing.</p>
+            <button id="wb-cam-tray" class="btn btn-mint" type="button">🔎 Lihat Baki Komponen</button>
             <div id="wb-dust-wrap" class="dust-wrap" hidden>
               <div class="dust-head">
                 <span>🌫️ Debu heatsink &amp; fan GPU</span>
@@ -256,6 +256,7 @@
     <div class="modal-card jobs-card">
       <button id="btn-jobs-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup pekerjaan">✕</button>
       <h2 id="jobs-title">🔧 Meja Rakit &amp; Servis</h2>
+      <button class="btn btn-mint" data-guide>📖 Kenali Komponen PC</button>
       <p class="modal-sub">Pilih PC warnet yang perlu diservis, atau ambil pesanan rakitan dari pelanggan.</p>
       <h3 class="jobs-section-title">🛠️ Servis Warnet</h3>
       <div id="jobs-repair-list" class="jobs-list"></div>
@@ -370,7 +371,24 @@
     <div class="modal-card help-card">
       <button id="btn-help-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup bantuan">✕</button>
       <h2 id="help-title">❔ Cara Main</h2>
-      <div class="help-grid">
+      <button class="btn btn-chip" data-language>English</button>
+      <button class="btn btn-mint" data-guide>📖 Kenali Komponen PC</button>
+      <section class="checkpoints">
+        <h3 id="save-heading"></h3>
+        <p id="save-description"></p>
+        <div id="save-slots"></div>
+        <p id="save-result" role="status"></p>
+      </section>
+      <div class="help-grid" lang="en">
+        <article><h3>Open your café</h3><p>Buy a desk and chair under Furniture, install a PC in the same booth and buy a Wi-Fi router. Tap Attract to invite customers. Adjust prices in Manage.</p></article>
+        <article><h3>Food and drinks</h3><p>Buy the noodle bar and tea fridge. Tap an order bubble, then time each step in the green zone. Three hits earn a 25% bonus. A cashier delivers unattended orders.</p></article>
+        <article><h3>Employees</h3><p>Cashiers collect bills. Operators clean booths and maintain the network. Technicians repair PCs automatically. Security deals with theft and disruptive guests. Wages and electricity are charged at midnight.</p></article>
+        <article><h3>Build and repair</h3><p>Choose a job under Build PC. Parts and labor must fit the budget. Use View parts tray, then Front to return to the case. Choose tools as directed. Run POST and the stress test to finish a build.</p></article>
+        <article><h3>Camera</h3><p>Drag to pan and pinch or scroll to zoom. Tap Hide or press H to hide controls. On the bench, drag to orbit and double-click a part to focus.</p></article>
+        <article><h3>Time and saves</h3><p>Press T to change speed. Skip night becomes available after 18:00 when the café is clear. Career and Sandbox save separately in this browser. Back up your progress before resetting.</p></article>
+      </div>
+      <div class="help-grid" lang="id">
+        <article><h3>🍜 Dapur dan servis</h3><p>Beli Rak Mie &amp; Kulkas Es Teh, lalu ketuk gelembung pesanan. Tekan tiga kali di zona hijau untuk bonus 25%. Teknisi PC otomatis memperbaiki komputer rusak. Untuk zoom di HP, cubit layar dengan dua jari.</p></article>
         <article><h3>🎥 YouTuber</h3><p>Lebih suka bilik VIP atau Rig Custom. Kerusakan PC cepat menurunkan kebahagiaan. Kalau sesi berbayar berakhir dengan kebahagiaan di atas 80%, rekomendasinya menambah 0,08 reputasi.</p></article>
         <article><h3>🎙️ Streamer</h3><p>Siarannya lebih lama. Segera nyalakan ulang router jika Wi-Fi putus. Saat pulang dengan kebahagiaan di atas 80%, streamer memberi tip ekstra 20% dari biaya sewa.</p></article>
         <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 15.000.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
@@ -493,6 +511,7 @@
   <div id="day-recap-stack" class="day-recap-stack" aria-live="polite"></div>
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <button id="btn-hide-ui" class="hide-ui-btn" type="button" aria-label="Sembunyikan UI" aria-pressed="false" title="Sembunyikan UI (H)"><svg class="ico" aria-hidden="true"><use href="./icons.svg#eye"/></svg></button>
+  <dialog id="activity" aria-labelledby="activity-title"></dialog>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

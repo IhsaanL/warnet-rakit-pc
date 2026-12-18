@@ -5,7 +5,7 @@ import {
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
   tickTournament, GRAPHICS, getGraphicsQuality, logAlert, recordTransaction,
-  trafficFactor, rowdyRisk, staffCount, customerProfile,
+  trafficFactor, rowdyRisk, staffCount, customerProfile, repairStation,
 } from './state.js';
 import { audio } from './audio.js';
 import { createCoast, drawCoast, drawClubWalls, drawShopDoor, drawFloorPrint } from './coast.js';
@@ -41,6 +41,7 @@ const CASHIER = { x: 1.55, y: 6.7 };
 const SNACK = { x: 4.8, y: 7.0 };
 const ENTRANCE = { x: 10.2, y: 0.3 };
 const STAFF_HOME = {
+  teknisi: { x: 8.4, y: 6.4 },
   kasir: { x: 0.78, y: 4.92 },
   operator: { x: 10.4, y: 6.15 },
   security: { x: 9.7, y: 1.25 },
@@ -111,6 +112,28 @@ function poly(ctx, points, fill, stroke = null, lineWidth = 1) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
 }
 
+function drawFace(ctx, x, y, now, happy, glasses) {
+  ctx.save();
+  ctx.translate(x, y);
+  const blink = (now + Math.abs(x * 23)) % 3600 < 130;
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = 'rgba(221,85,73,.43)';
+    ctx.beginPath(); ctx.ellipse(side*5.6, 3.5, 2.2, 1.15, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#342836';
+    ctx.beginPath(); ctx.ellipse(side*3.5, 1, 1.25, blink ? .35 : 1.85, 0, 0, Math.PI*2); ctx.fill();
+    if (!blink) {
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(side*3.5+.35, .35, .55, 0, Math.PI*2); ctx.fill();
+    }
+    if (glasses) {
+      ctx.strokeStyle = '#243f55'; ctx.lineWidth = 1;
+      rr(ctx, side*3.5-3.4, -1.8, 6.8, 5.8, 2); ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = '#854337'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.moveTo(-2, 5); ctx.quadraticCurveTo(0, happy ? 8 : 2, 2, 5); ctx.stroke();
+  ctx.restore();
+}
+
 export class Warnet2D {
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
@@ -160,6 +183,7 @@ export class Warnet2D {
     }));
     this.state = state;
     this.staffActors = {};
+    this.touches = new Map();
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerUp = this.onPointerUp.bind(this);
@@ -169,6 +193,7 @@ export class Warnet2D {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.resize);
@@ -188,6 +213,7 @@ export class Warnet2D {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.canvas.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('resize', this.resize);
@@ -1014,6 +1040,15 @@ export class Warnet2D {
   }
 
   assignStaffTask(actor) {
+    if (actor.role === 'teknisi') {
+      const station = state.stations.find(s => stationIsActive(s) && s.faults.length &&
+        !Object.values(this.staffActors).some(a => a.task?.kind === 'repair' && a.task.stationId === s.id));
+      if (!station) return;
+      const pos = this.layoutFor(station) || actor.home;
+      this.startStaffWalk(actor, pos.x + .15, pos.y + 1.55, 'Servis PC…',
+        { kind: 'repair', stationId: station.id, fault: station.faults[0] }, 12);
+      return;
+    }
     if (actor.role === 'kasir') {
       if (!state.upgrades.snack) return;
       const takenStations = new Set(Object.values(this.staffActors)
@@ -1078,6 +1113,15 @@ export class Warnet2D {
     const task = actor.task;
     actor.task = null;
     if (!task) return;
+    if (task.kind === 'repair') {
+      const station = state.stations.find(s => s.id === task.stationId);
+      if (station && stationIsActive(station) && station.faults.includes(task.fault)) {
+        repairStation(station.id);
+        this.notify('🛠️ ' + station.name + ' pulih!', 'good');
+        saveGame();
+      }
+      return;
+    }
     if (task.kind === 'order') {
       const station = state.stations.find((s) => s.id === task.stationId);
       if (station?.customer?.order) {
@@ -1271,16 +1315,35 @@ export class Warnet2D {
   /* ---------------- interaction ---------------- */
   onPointerDown(event) {
     if (event.button !== undefined && event.button !== 0) return;
+    try { this.canvas.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+    if (event.pointerType === 'touch') {
+      this.touches.set(event.pointerId, event);
+      if (this.touches.size > 1) {
+        this.pointer.down = false;
+        return;
+      }
+    }
     this.pointer.down = true;
     this.pointer.dragging = false;
     this.pointer.startX = event.clientX;
     this.pointer.startY = event.clientY;
     this.pointer.lastX = event.clientX;
     this.pointer.lastY = event.clientY;
-    try { this.canvas.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
   }
 
   onPointerMove(event) {
+    if (this.touches.has(event.pointerId)) {
+      const distance = () => {
+        const [a, b] = this.touches.values();
+        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      };
+      const before = this.touches.size === 2 && distance();
+      this.touches.set(event.pointerId, event);
+      if (this.touches.size > 1) {
+        if (before > 1) this.zoomBy(distance() / before);
+        return;
+      }
+    }
     if (this.pointer.down) {
       const dx = event.clientX - this.pointer.lastX;
       const dy = event.clientY - this.pointer.lastY;
@@ -1303,6 +1366,8 @@ export class Warnet2D {
   }
 
   onPointerUp(event) {
+    this.touches.delete(event.pointerId);
+    if (event.type === 'pointercancel') this.pointer.down = false;
     if (!this.pointer.down) return;
     const wasDrag = this.pointer.dragging;
     this.pointer.down = false;
@@ -1316,7 +1381,7 @@ export class Warnet2D {
     const hit = this.findHit(point.x, point.y);
     if (!hit) return;
     if (hit.type === 'order') {
-      this.fulfillOrder(hit.station);
+      this.callbacks.onCook?.(hit.station);
     } else if (hit.type === 'router') {
       this.clickRouter();
     } else if (hit.type === 'snack') {
@@ -1361,11 +1426,11 @@ export class Warnet2D {
     return null;
   }
 
-  fulfillOrder(station) {
+  fulfillOrder(station, perfect = false) {
     const customer = station.customer;
     if (!customer?.order) return;
     const order = customer.order;
-    const bonus = order.reward + (station.customRig ? 80 : 0);
+    const bonus = Math.round(order.reward * (perfect ? 1.25 : 1)) + (station.customRig ? 80 : 0);
     addCash(bonus, { category: 'Pemasukan Lain', description: `Pesanan ${order.label} · ${customer.name}` });
     customer.order = null;
     customer.orderServed = true;
@@ -3054,6 +3119,10 @@ export class Warnet2D {
       ctx.ellipse(x + 8, y - 38 + bob, 6, 8, 0.3, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.strokeStyle = 'rgba(255,231,198,.32)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y-47+bob, 10, 3.7, 4.75); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.48)';
+    ctx.beginPath(); ctx.arc(x, y-38+bob, 11, .5, 2.64); ctx.stroke();
     // accessory: headset band, glasses temple, or none
     const accessory = customer.accessory || 'headset';
     if (accessory === 'headset') {
@@ -3148,6 +3217,7 @@ export class Warnet2D {
     } else {
       ctx.beginPath(); ctx.ellipse(x - 8, y - 44 + bob, 4, 6, -0.2, 0, Math.PI * 2); ctx.fill();
     }
+    drawFace(ctx, x, y-49+bob, now, customer.happiness >= 50, customer.accessory === 'glasses');
     if (customer.accessory === 'headset') {
       ctx.strokeStyle = '#718a8a'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(x, y - 49 + bob, 11.4, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
@@ -3175,6 +3245,7 @@ export class Warnet2D {
     const bob = moving ? Math.abs(step) * 1.6 : Math.sin(now * 0.002) * 0.7;
     const role = actor.role;
     const roleStyle = {
+      teknisi: { label: 'TEKNISI', accent: '#b76228', shirt: '#ffbf59', apron: '#364962', hair: '#392637' },
       kasir: { label: 'KASIR', accent: '#2f8d72', shirt: '#8ee4d2', apron: '#3f9d8d', hair: '#3f2a1d' },
       operator: { label: 'OPERATOR', accent: '#3b6fa8', shirt: '#9cc4ec', apron: '#4d7fba', hair: '#2e2b28' },
       security: { label: 'SECURITY', accent: '#b3452f', shirt: '#5b6b8c', apron: '#2f3a55', hair: '#2b2622' },
@@ -3211,6 +3282,7 @@ export class Warnet2D {
     ctx.fillStyle = '#74452f';
     ctx.beginPath(); ctx.arc(base.x - 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(base.x + 3.5, base.y - 48 + bob, 1.2, 0, Math.PI * 2); ctx.fill();
+    drawFace(ctx, base.x, base.y-49+bob, now, true, role === 'teknisi');
     if (role === 'operator' || role === 'security') {
       const capColor = role === 'security' ? '#2f3a55' : '#5d89c2';
       ctx.fillStyle = capColor;

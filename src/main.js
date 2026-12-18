@@ -17,6 +17,12 @@ import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
 import { createPowerMinigame, createLanMinigame } from './minigames.js';
 import { audio } from './audio.js';
+import { configureBuild, cook, showGuide, activity } from './activities.js';
+import { setupLanguage, en } from './language.js';
+import { readCheckpoint, writeCheckpoint, restoreCheckpoint } from './state.js';
+
+setupLanguage();
+document.querySelectorAll('[data-guide]').forEach(button => button.onclick = showGuide);
 
 const $ = (id) => document.getElementById(id);
 const dom = {
@@ -187,7 +193,7 @@ function refreshModeUi() {
   }
   if (dom.btnContinue) {
     dom.btnContinue.textContent = sandbox ? 'Lanjutkan Sandbox' : 'Lanjutkan Karir';
-    dom.btnContinue.disabled = !hasSavedGame();
+    dom.btnContinue.disabled = !loadingDone || !hasSavedGame();
   }
 }
 
@@ -721,7 +727,73 @@ function openStaff() {
 
 function openHelp() {
   openModal(dom.helpModal);
+  dom.helpModal.querySelector('.modal-card').scrollTop = 0;
+  renderCheckpoints();
 }
+
+function renderCheckpoints(message = '') {
+  const sandbox = getGameMode() === 'sandbox';
+  $('save-heading').textContent = '💾 ' + (en ? 'Manual saves' : 'Simpan Progres') +
+    ' · ' + (sandbox ? 'Sandbox' : en ? 'Career' : 'Karir');
+  $('save-description').textContent = en
+    ? 'Saved in this browser on this site. Restoring a slot keeps the previous game in Undo. Bench steps are excluded.'
+    : 'Tersimpan di browser dan situs ini. Saat dipulihkan, progres sebelumnya masuk ke slot Urungkan. Langkah di meja rakit tidak ikut tersimpan.';
+  const list = $('save-slots');
+  list.replaceChildren();
+  $('save-result').textContent = message;
+  try {
+    for (const slot of [1, 2, 3, 'undo']) {
+      const saved = readCheckpoint(slot);
+      const undo = slot === 'undo';
+      if (undo && !saved) continue;
+      const row = document.createElement('div');
+      const label = document.createElement('span');
+      label.textContent = undo ? (en ? 'Undo' : 'Urungkan') : 'Slot ' + slot;
+      const detail = document.createElement('small');
+      detail.textContent = saved
+        ? (en ? 'Day ' : 'Hari ') + saved.day + ' · ' + formatRupiah(saved.cash) + ' · ' +
+          new Date(saved.savedAt).toLocaleString(en ? 'en-GB' : 'id-ID', {dateStyle:'short', timeStyle:'short'})
+        : en ? 'Empty' : 'Kosong';
+      label.append(detail);
+      row.append(label);
+      if (!undo) {
+        const save = document.createElement('button');
+        save.className = 'btn btn-mint';
+        save.dataset.saveSlot = slot;
+        save.textContent = en ? 'Save' : 'Simpan';
+        row.append(save);
+      }
+      const restore = document.createElement('button');
+      restore.className = 'btn btn-wood';
+      restore.dataset.restoreSlot = slot;
+      restore.textContent = en ? 'Restore' : 'Pulihkan';
+      restore.disabled = !saved;
+      row.append(restore);
+      list.append(row);
+    }
+  } catch {
+    $('save-result').textContent = en ? 'Cannot read saves.' : 'Slot tidak bisa dibaca.';
+  }
+}
+
+dom.helpModal.querySelector('[data-language]').addEventListener('click', () => renderCheckpoints());
+$('save-slots').addEventListener('click', event => {
+  const { saveSlot, restoreSlot } = event.target.dataset;
+  try {
+    if (saveSlot) {
+      const slot = Number(saveSlot);
+      if (readCheckpoint(slot) && !confirm(en ? 'Overwrite slot ' + slot + '?' : 'Timpa slot ' + slot + '?')) return;
+      writeCheckpoint(slot);
+      renderCheckpoints(en ? 'Game saved.' : 'Progres tersimpan.');
+    } else if (restoreSlot) {
+      if (!confirm(en ? 'Restore this game and return to the title screen?' : 'Pulihkan progres ini dan kembali ke layar awal?')) return;
+      restoreCheckpoint(restoreSlot === 'undo' ? 'undo' : Number(restoreSlot));
+      window.location.reload();
+    }
+  } catch {
+    $('save-result').textContent = en ? 'Save failed. Check browser storage.' : 'Gagal menyimpan. Periksa penyimpanan browser.';
+  }
+});
 
 /* ---------------- tactile repair minigames ---------------- */
 let lanStationId = null;
@@ -819,8 +891,8 @@ function startRepair(stationId) {
   openWorkbench({ mode: 'repair', station });
 }
 
-function startBuild(orderId) {
-  const order = acceptBuildOrder(orderId);
+function startBuild(orderId, config) {
+  const order = acceptBuildOrder(orderId, config);
   if (!order) {
     toast('Pesanan tidak tersedia.', 'bad');
     return;
@@ -1245,7 +1317,7 @@ function renderStaff() {
   if (dom.staffNote) {
     dom.staffNote.textContent = wages
       ? `${total} karyawan aktif. Total gaji ${formatRupiah(wages)} dipotong otomatis saat hari berganti.`
-      : 'Belum ada karyawan. Rekrut Kasir, Operator, atau Security sesuai kebutuhan.';
+      : 'Belum ada karyawan. Pilih peran sesuai kebutuhan.';
   }
 }
 
@@ -1625,7 +1697,8 @@ dom.jobsModal?.addEventListener('click', (event) => {
   const build = event.target.closest('[data-build-id]');
   if (build) {
     dom.jobsModal.hidden = true;
-    startBuild(build.dataset.buildId);
+    const order = state.buildOrders.find(o => o.id === build.dataset.buildId);
+    if (order) configureBuild(order, config => startBuild(order.id, config));
   }
 });
 
@@ -1734,6 +1807,7 @@ dom.helpModal?.addEventListener('click', (event) => {
 });
 
 dom.btnSaveExport?.addEventListener('click', () => {
+  saveGame();
   const raw = localStorage.getItem(getSaveKey());
   if (!raw) {
     toast('Belum ada save untuk dibackup.', 'bad');
@@ -1760,6 +1834,7 @@ dom.saveImportFile?.addEventListener('change', async () => {
       throw new Error('format');
     }
     if (!window.confirm('Muat backup? Progres warnet saat ini akan diganti.')) return;
+    writeCheckpoint('undo');
     localStorage.setItem(getSaveKey(), JSON.stringify(save));
     window.location.reload();
   } catch {
@@ -1792,6 +1867,7 @@ dom.btnExit?.addEventListener('click', () => closeWorkbench());
 
 const panKeys = new Set();
 window.addEventListener('keydown', (event) => {
+  if (activity.open) return;
   const typing = event.target?.tagName === 'INPUT' || event.target?.tagName === 'TEXTAREA' || event.target?.isContentEditable;
   if (!started || typing || event.ctrlKey || event.metaKey || event.altKey) return;
   const modalOpen = [dom.jobsModal, dom.shopModal, dom.warnetOsModal, dom.furnitureModal, dom.manageModal, dom.staffModal, dom.helpModal, dom.changelogModal, dom.offlineModal]
@@ -1838,6 +1914,7 @@ refreshFloorSwitch();
 refreshTournamentUi();
 if (dom.warnetCanvas) {
   warnet = createWarnet(dom.warnetCanvas, {
+    onCook: station => cook(station, perfect => warnet.fulfillOrder(station, perfect)),
     onToast: toast,
     onStation: (station) => {
       if (mode !== 'floor') return;
@@ -1868,7 +1945,7 @@ startLoading();
 function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
-  if (started && mode === 'floor' && warnet) {
+  if (started && mode === 'floor' && warnet && !activity.open) {
     if (panKeys.size) {
       const panStep = 460 * dt;
       let dx = 0;
