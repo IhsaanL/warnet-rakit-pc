@@ -11,7 +11,7 @@ import {
   TOURNAMENT, HARDWARE_ITEMS, buyHardwarePart, stationHardware, roomTemperature,
   financeSummary, buildPartsCost, buildLaborCost, gameClockLabel, formatGameClock,
   weekdayName, trafficInfo, timeOfDay, projectedDailyCost,
-  getGameMode, switchGameMode, getSaveKey,
+  getGameMode, switchGameMode, getSaveKey, customerProfile,
 } from './state.js';
 import { createWarnet } from './warnet2d.js';
 import { createWorkbench } from './workbench3d.js';
@@ -28,15 +28,16 @@ const dom = {
   panelTitle: $('panel-title'),
   panelBody: $('panel-body'),
   panelActions: $('panel-actions'),
+  gameTools: document.querySelector('.game-tools'),
   hudCash: $('hud-cash'),
   hudReputation: $('hud-reputation'),
   hudCustomers: $('hud-customers'),
   hudClockWrap: $('hud-clock-wrap'),
   hudClockIcon: $('hud-clock-icon'),
-  hudDay: $('hud-day'),
   hudDate: $('hud-date'),
   hudTime: $('hud-time'),
-  hudRhythm: $('hud-rhythm'),
+  temp: $('room-temp'),
+  occupancy: $('occupancy'),
   timeChip: $('time-chip'),
   btnTimeSpeed: $('btn-time-speed'),
   hudPower: $('hud-power'),
@@ -168,7 +169,7 @@ function refreshModeUi() {
   const sandbox = getGameMode() === 'sandbox';
   document.body.classList.toggle('mode-sandbox', sandbox);
   if (dom.btnGameMode) {
-    dom.btnGameMode.textContent = sandbox ? '🧪 Sandbox' : '🎮 Karir';
+    dom.btnGameMode.textContent = sandbox ? 'Sandbox' : 'Karir';
     dom.btnGameMode.classList.toggle('is-sandbox', sandbox);
     dom.btnGameMode.title = sandbox
       ? 'Mode Sandbox: kas Rp 999.999.999, semua upgrade terbuka. Klik untuk pindah ke Karir.'
@@ -338,20 +339,18 @@ function refreshHud() {
   const phase = timeOfDay();
   const rhythm = trafficInfo();
   if (dom.hudClockIcon) dom.hudClockIcon.textContent = phase.icon;
-  if (dom.hudRhythm) {
-    dom.hudRhythm.textContent = rhythm.label;
-    dom.hudRhythm.className = `rhythm-pill is-${rhythm.tone}`;
-    dom.hudRhythm.title = `Permintaan pelanggan: ${rhythm.label}.`;
-  }
   if (dom.hudClockWrap) {
     dom.hudClockWrap.classList.toggle('is-night', phase.label === 'Malam');
     dom.hudClockWrap.classList.toggle('is-dusk', phase.label === 'Sore');
     dom.hudClockWrap.title = `${gameClockLabel()} · ${phase.label} · ${rhythm.label}. Estimasi listrik + gaji tutup hari ${formatRupiah(projectedDailyCost())}.`;
   }
   if (dom.timeChip) {
-    dom.timeChip.textContent = `${phase.icon} ${phase.label} · ${rhythm.label}`;
+    dom.timeChip.textContent = `${phase.label} · ${rhythm.label}`;
     dom.timeChip.className = `time-chip is-${rhythm.tone}`;
   }
+  dom.temp.textContent = `${roomTemperature().toFixed(1)}°C`;
+  const booths = state.stations.filter(stationIsActive);
+  dom.occupancy.textContent = `${booths.filter(s => s.customer).length}/${booths.length} terisi`;
   const watts = currentWatts();
   if (dom.hudPower) dom.hudPower.textContent = `${watts}/${state.maxPowerWatts}W`;
   if (dom.hudPowerWrap) {
@@ -369,7 +368,7 @@ function refreshHud() {
 
 function refreshSound() {
   if (!dom.btnSound) return;
-  dom.btnSound.textContent = audio.enabled ? '🔊' : '🔇';
+  dom.btnSound.querySelector('use').setAttribute('href', audio.enabled ? './icons.svg#sound' : './icons.svg#mute');
   dom.btnSound.setAttribute('aria-label', audio.enabled ? 'Matikan suara' : 'Nyalakan suara');
   dom.btnSound.setAttribute('aria-pressed', String(audio.enabled));
   dom.btnSound.title = audio.enabled ? 'Suara aktif' : 'Suara mati';
@@ -381,7 +380,7 @@ const QUALITY_ORDER = ['low', 'medium', 'high'];
 function refreshGraphicsUi() {
   const quality = getGraphicsQuality();
   const label = GRAPHICS[quality].label;
-  if (dom.graphicsLabel) dom.graphicsLabel.textContent = `Grafik: ${label}`;
+  if (dom.graphicsLabel) dom.graphicsLabel.textContent = label;
   if (dom.btnGraphics) {
     dom.btnGraphics.title = `Kualitas grafik: ${label}. Klik untuk ganti Low / Med / High.`;
     dom.btnGraphics.setAttribute('aria-label', `Kualitas grafik ${label}`);
@@ -427,7 +426,9 @@ function refreshTournamentUi() {
   const active = Boolean(state.tournament?.active);
   if (dom.btnTournament) {
     const unlocked = tournamentUnlocked();
-    dom.btnTournament.textContent = active ? '🏆 Turnamen berjalan' : unlocked ? '🏆 Turnamen' : '🔒 Turnamen';
+    const icon = dom.btnTournament.querySelector('use');
+    const href = unlocked ? './icons.svg#cup' : './icons.svg#lock';
+    if (icon.getAttribute('href') !== href) icon.setAttribute('href', href);
     dom.btnTournament.title = active
       ? 'Turnamen sedang berlangsung.'
       : unlocked ? 'Mulai turnamen 60 detik untuk semua bilik.' : 'Butuh ekspansi ruko untuk membuka turnamen.';
@@ -557,7 +558,7 @@ function renderWarnetOs(message = '') {
             <article class="warnetos-row">
               <div class="warnetos-row-main">
                 <strong>${station.name}${station.tier === 'vip' ? ' • VIP' : ''}</strong>
-                <span>${station.customer.name} · ${Math.floor(minutes / 60)}j ${minutes % 60}m · ${formatRupiah(hourlyRate(station))}/jam</span>
+                <span>${customerProfile(station.customer).label} · ${station.customer.name} · ${Math.floor(minutes / 60)}j ${minutes % 60}m · ${formatRupiah(hourlyRate(station))}/jam</span>
               </div>
               <div class="warnetos-row-side">
                 <strong>${formatRupiah(due)}</strong>
@@ -840,7 +841,7 @@ function addPanelAction(label, cls, handler, disabled = false) {
   return button;
 }
 
-function renderStationPanel(station) {
+function renderStationPanel(station, refreshBodyOnly = false) {
   if (!station) return;
   selectedStationId = station.id;
   const customer = station.customer;
@@ -901,19 +902,21 @@ function renderStationPanel(station) {
 
   let body = `<div class="pill-row">${pills}</div>`;
   if (customer) {
-    const happiness = Math.max(0, Math.round(customer.happiness));
+    const profile = customerProfile(customer);
+    const happiness = Math.max(0, Math.round(customer.happiness * 10) / 10);
     body += `
       <div class="customer-line">
-        <span class="avatar-dot">🧑</span>
+        <span class="avatar-dot" style="background:${profile.color}1a">${profile.icon}</span>
         <div>
-          <strong>${customer.name}</strong><br />
-          <span>Bahagia ${happiness}% · ${Math.floor(station.minutes / 60)}m ${Math.floor(station.minutes % 60)}s</span>
+          <strong>${customer.name} · <span style="color:${profile.color}">${profile.label}</span></strong><br />
+          <span>Bahagia ${happiness}% · ${Math.floor(station.minutes)} menit bermain</span>
         </div>
       </div>
-      <div class="happiness-track"><div class="happiness-fill" style="width:${happiness}%"></div></div>`;
+      <div class="happiness-track"><div class="happiness-fill" style="width:${happiness}%"></div></div>
+      <p>${profile.hint}</p>`;
     if (customer.order) {
       const patience = Math.max(0, Math.round((customer.order.patience / customer.order.maxPatience) * 100));
-      body += `<p>${customer.order.icon} Pesanan <strong>${customer.order.label}</strong> menunggu · sabar ${patience}%</p>`;
+      body += `<p>${customer.order.icon} <strong>${customer.order.label}</strong> · ${formatRupiah(customer.order.reward)} · sabar ${patience}%</p>`;
     }
   } else {
     body += '<p>Booth kosong dan siap menerima pelanggan berikutnya.</p>';
@@ -929,8 +932,11 @@ function renderStationPanel(station) {
     body += '<p class="panel-note">Bersih dan siap dipakai. Upgrade kondisi biar pelanggan makin betah.</p>';
   }
   if (dom.panelBody) dom.panelBody.innerHTML = body;
-
   if (dom.panelActions) {
+    // Keep action buttons focused while session time and happiness change.
+    const actionKey = [station.id, condition < 100, ...faults.map(f => f.type)].join('/');
+    if (refreshBodyOnly && dom.panelActions.dataset.key === actionKey) return;
+    dom.panelActions.dataset.key = actionKey;
     dom.panelActions.replaceChildren();
 
     if (faults.length) {
@@ -1276,6 +1282,7 @@ function openWorkbench(job) {
   workbenchJob = job;
   dom.floorView.hidden = true;
   dom.workbenchView.hidden = false;
+  $('wb-exit').before(dom.gameTools);
   dom.btnFloorMode.classList.remove('is-active');
   dom.btnOpenWorkbench.classList.add('is-active');
   dom.btnOpenWorkbench.disabled = true;
@@ -1344,6 +1351,7 @@ function closeWorkbench(silent = false) {
   mode = 'floor';
   dom.workbenchView.hidden = true;
   dom.floorView.hidden = false;
+  dom.warnetCanvas.after(dom.gameTools);
   dom.workbenchWrap.replaceChildren();
   dom.btnOpenWorkbench.classList.remove('is-active');
   dom.btnOpenWorkbench.disabled = false;
@@ -1522,7 +1530,6 @@ function toggleUi(force) {
     dom.btnHideUi.setAttribute('aria-pressed', String(uiHidden));
     dom.btnHideUi.setAttribute('aria-label', uiHidden ? 'Tampilkan UI' : 'Sembunyikan UI');
     dom.btnHideUi.title = uiHidden ? 'Tampilkan UI (H)' : 'Sembunyikan UI (H)';
-    dom.btnHideUi.textContent = uiHidden ? '🙈' : '👁️';
   }
   audio.play('click');
 }
@@ -1538,6 +1545,10 @@ dom.btnFloorMode?.addEventListener('click', () => {
 });
 
 dom.btnOpenWorkbench?.addEventListener('click', openJobs);
+dom.occupancy.addEventListener('click', () => openWarnetOs('billing'));
+$('zoom-in').addEventListener('click', () => warnet.zoomBy(1.2));
+$('zoom-out').addEventListener('click', () => warnet.zoomBy(1 / 1.2));
+$('zoom-reset').addEventListener('click', () => warnet.resetCamera());
 dom.btnTimeSpeed?.addEventListener('click', toggleTimeSpeed);
 dom.btnShop?.addEventListener('click', openShop);
 dom.btnFurniture?.addEventListener('click', openFurniture);
@@ -1880,6 +1891,10 @@ function frame(now) {
     if (hudClock >= 0.3) {
       hudClock = 0;
       refreshHud();
+      if (!dom.stationPanel.hidden) {
+        const station = state.stations.find(s => s.id === selectedStationId);
+        if (stationIsActive(station)) renderStationPanel(station, true);
+      }
     }
     saveClock += dt;
     if (saveClock >= 6) {

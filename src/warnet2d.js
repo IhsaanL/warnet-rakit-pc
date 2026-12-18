@@ -5,7 +5,7 @@ import {
   demandFactor, priceFairness, decorVisible, BASE_PRICES,
   currentWatts, tripPower, restorePower, roomTemperature,
   tickTournament, GRAPHICS, getGraphicsQuality, logAlert, recordTransaction,
-  trafficFactor, rowdyRisk, staffCount,
+  trafficFactor, rowdyRisk, staffCount, customerProfile,
 } from './state.js';
 import { audio } from './audio.js';
 
@@ -258,9 +258,7 @@ export class Warnet2D {
   }
 
   resize() {
-    const rect = this.canvas.parentElement
-      ? this.canvas.parentElement.getBoundingClientRect()
-      : this.canvas.getBoundingClientRect();
+    const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(1, rect.width);
     const cssH = Math.max(1, rect.height);
     const cap = this.graphics?.dpr === 'native' ? (window.devicePixelRatio || 1) : this.graphics?.dpr || 1.25;
@@ -269,14 +267,15 @@ export class Warnet2D {
     const pxH = Math.round(cssH * dpr);
     if (this.canvas.width !== pxW) this.canvas.width = pxW;
     if (this.canvas.height !== pxH) this.canvas.height = pxH;
-    const scale = Math.min(cssW / VIEW_W, cssH / VIEW_H);
+    const narrow = cssW <= 580 || (cssW <= 760 && window.innerHeight > 530);
+    const scale = Math.min(cssW / (narrow ? 800 : 1100), cssH / 710);
     this.view = {
       scale,
       dpr,
       cssW,
       cssH,
-      x: (cssW - VIEW_W * scale) / 2,
-      y: (cssH - VIEW_H * scale) / 2,
+      x: cssW / 2 - (narrow ? 680 : VIEW_W / 2) * scale + (narrow ? 0 : 26),
+      y: cssH / 2 - 354 * scale - (narrow ? 36 : 0),
     };
     this.clampCamera();
   }
@@ -284,28 +283,32 @@ export class Warnet2D {
   /* Camera: zoom about canvas center, clamped pan. */
   screenTransform() {
     const { scale: base, cssW = 1, cssH = 1, x, y } = this.view;
-    const zoom = this.camera.zoom;
+    const expanded = this.roomWidth() > 11;
+    const zoom = this.camera.zoom * (expanded ? 0.88 : 1);
     const scale = base * zoom;
     return {
       scale,
-      x: x * zoom + (cssW / 2) * (1 - zoom) + this.camera.panX,
-      y: y * zoom + (cssH / 2) * (1 - zoom) + this.camera.panY,
+      x: x * zoom + (cssW / 2) * (1 - zoom) + this.camera.panX - (expanded ? 75 * scale : 0),
+      y: y * zoom + (cssH / 2) * (1 - zoom) + this.camera.panY - (expanded ? 46 * scale : 0),
     };
   }
 
   clampCamera() {
     const { cssW = 1, cssH = 1 } = this.view;
     const zoom = this.camera.zoom;
-    const maxX = (cssW * (zoom - 1)) / 2 + 26;
-    const maxY = (cssH * (zoom - 1)) / 2 + 26;
+    const maxX = Math.max(0, (VIEW_W * this.view.scale * zoom - cssW) / 2) + 80;
+    const maxY = Math.max(0, (VIEW_H * this.view.scale * zoom - cssH) / 2) + 80;
     this.camera.panX = clamp(this.camera.panX, -maxX, maxX);
     this.camera.panY = clamp(this.camera.panY, -maxY, maxY);
   }
 
   onWheel(event) {
     event.preventDefault();
-    const dir = event.deltaY > 0 ? -1 : 1;
-    this.camera.zoom = clamp(this.camera.zoom * (dir > 0 ? 1.12 : 0.89), 1, 2.6);
+    this.zoomBy(event.deltaY > 0 ? 1 / 1.12 : 1.12);
+  }
+
+  zoomBy(factor) {
+    this.camera.zoom = clamp(this.camera.zoom * factor, 0.8, 3);
     this.clampCamera();
   }
 
@@ -410,9 +413,11 @@ export class Warnet2D {
       }
 
       if (hasFault) {
-        customer.happiness = Math.max(0, customer.happiness - dt * (cozy ? 0.65 : 1.05) * decay * (1 + heat));
+        const sensitivity = customer.type === 'youtuber' ? 1.6 : 1;
+        customer.happiness = Math.max(0, customer.happiness - dt * (cozy ? 0.65 : 1.05) * decay * (1 + heat) * sensitivity);
       } else if (!online) {
-        customer.happiness = Math.max(0, customer.happiness - dt * 0.45 * decay * (1 + heat));
+        const sensitivity = customer.type === 'streamer' ? 2.5 : 1;
+        customer.happiness = Math.max(0, customer.happiness - dt * 0.45 * decay * (1 + heat) * sensitivity);
       } else if (customer.order) {
         customer.happiness = Math.max(0, customer.happiness - dt * 0.16 * decay * (1 + heat));
       } else {
@@ -501,10 +506,12 @@ export class Warnet2D {
       saveGame();
       return;
     }
+    const promoted = customer.type === 'youtuber' && customer.happiness > 80 && Math.round(station.income) > 0;
     const bonus = settleCustomer(station, customer.happiness);
     this.addFloater(station, bonus > 0 ? `+tip ${formatRupiah(bonus)}` : 'Pulang…', satisfied ? '#2f8d72' : '#b65e4e');
     this.addFeed(
-      `${customer.name} pulang ${satisfied ? 'senang 😊' : 'kecewa 😞'}`,
+      promoted ? `🎥 ${customer.name} merekomendasikan warnetmu!`
+        : `${customerProfile(customer).label} · ${customer.name} pulang ${satisfied ? 'senang 😊' : 'kecewa 😞'}`,
       satisfied ? 'good' : 'bad',
     );
     if (satisfied) audio.play('cash');
@@ -539,12 +546,14 @@ export class Warnet2D {
       this.spawnTimer = rand(5, 8);
       return;
     }
-    const station = pick(empty);
     const customer = makeCustomer();
+    const preferred = customer.type === 'youtuber' ? empty.filter(s => s.customRig || s.tier === 'vip') : [];
+    const station = pick(preferred.length ? preferred : empty);
     customer.walk = 0;
     customer.orderTimer = rand(9, 24) * (state.upgrades.snack ? 0.8 : 1) / clamp(traffic, 0.7, 1.3);
     seatCustomer(station, customer);
-    this.addFeed(`${customer.name} masuk, duduk di ${station.name}`, 'good');
+    const profile = customerProfile(customer);
+    this.addFeed(`${profile.icon} ${profile.label} · ${customer.name} di ${station.name}`, 'good');
     const speedBoost = decorVisible('neon') ? 0.8 : 1;
     const demand = demandFactor();
     this.spawnTimer = rand(10, 18) * speedBoost / clamp(state.reputation / 3, 0.7, 1.3) / demand / clamp(traffic, 0.55, 1.5);
@@ -1149,7 +1158,7 @@ export class Warnet2D {
     const orders = active.filter((s) => s.customer?.order).length;
     let text;
     if (state.powerTripped) text = '⚡ Mati lampu! Klik Box Sekring MCB di dinding untuk reset.';
-    else if (!active.length) text = 'Ruko kosong. Beli meja, PC, dan router di Toko Furnitur.';
+    else if (!active.length) text = 'Beli meja, PC, dan router di Furnitur.';
     else if (!state.router.owned) text = 'Beli Router Wi-Fi agar pelanggan online bisa datang.';
     else if (!state.router.online) text = this.routerReboot > 0 ? 'Router reboot… sabar sebentar.' : 'WiFi putus! Klik router untuk reboot.';
     else if (broken) text = `${broken} PC bermasalah. Klik meja untuk servis.`;
@@ -1157,16 +1166,13 @@ export class Warnet2D {
     else if (!occupied) text = 'Warnet sepi. Pelanggan akan segera datang…';
     else {
       const total = active.reduce((sum, s) => sum + (s.customer ? hourlyRate(s) : 0), 0);
-      text = `${occupied}/${active.length} meja terisi · potensi ${formatRupiah(total)}/jam`;
+      text = `Potensi pendapatan ${formatRupiah(total)}/jam`;
     }
-    const temp = roomTemperature();
-    const suffix = ` · ${temp.toFixed(1)}°C`;
-    const finalText = state.tournament?.active
-      ? `🏆 Turnamen ${Math.ceil(state.tournament.remaining)}s · ${text}${suffix}`
-      : `${text}${suffix}`;
-    if (finalText !== this.lastStatus) {
-      this.lastStatus = finalText;
-      this.setStatus(finalText);
+    if (text !== this.lastStatus) {
+      this.lastStatus = text;
+      this.setStatus(text);
+      this.statusEl?.closest('.floor-status')?.classList.toggle('is-alert',
+        Boolean(state.powerTripped || broken || (state.router.owned && !state.router.online)));
     }
   }
 
@@ -1192,6 +1198,7 @@ export class Warnet2D {
   }
 
   addFloater(station, text, color = '#2f8d72') {
+    if (!this.visibleOnFloor(station)) return;
     const layout = this.layoutFor(station);
     if (!layout) return;
     const p = iso(layout.x, layout.y, 120);
@@ -1322,7 +1329,7 @@ export class Warnet2D {
       this.callbacks.onPowerFuse?.();
     } else if (hit.type === 'trouble') {
       this.calmTroublemaker(hit.event);
-    } else if (hit.type === 'station') {
+    } else if (hit.type === 'station' || hit.type === 'alert') {
       this.callbacks.onStation?.(hit.station);
     }
   }
@@ -1387,31 +1394,28 @@ export class Warnet2D {
   }
 
   get screenRouter() {
-    return iso(6.8, 0, 98);
+    return iso(6.8, 0, 127);
   }
 
   /* ---------------- rendering: scene shell ---------------- */
-  render(now = performance.now()) {    const { ctx } = this;
+  render(now = performance.now()) {
+    const { ctx } = this;
     const { dpr } = this.view;
     const { scale, x: offsetX, y: offsetY } = this.screenTransform();
     if (!ctx) return;
     this.hits = [];
     this.empty = !state.stations.some(stationIsActive);
     this.currentLight = sampleLight(state.gameTimeMinutes);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const sky = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
-    sky.addColorStop(0, this.currentLight.sky[0]);
-    sky.addColorStop(0.52, this.currentLight.sky[1]);
-    sky.addColorStop(1, this.currentLight.sky[2]);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    // All full-screen layers use the same world bounds, including during pan and zoom.
+    this.bounds = [-offsetX / scale - 1, -offsetY / scale - 1,
+      this.view.cssW / scale + 2, this.view.cssH / scale + 2];
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offsetX, dpr * offsetY);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
     this.drawSceneBase(now);
     this.drawExterior(now);
+    this.drawFoundation();
     this.drawWalls(now);
     this.drawWallDecor(now);
     this.drawFloor(now);
@@ -1420,11 +1424,11 @@ export class Warnet2D {
     this.drawWalkers(now);
     this.drawTrouble(now);
     this.drawStaff(now);
-    this.drawAlertsAndOrders(now);
     this.drawAmbient(now);
     this.drawNightOverlay(now);
     this.drawBlackout(now);
     this.drawExteriorGlow(now);
+    this.drawAlertsAndOrders(now);
     this.drawHoverHint(now);
 
     this.hits.sort((a, b) => (b.priority || 0) - (a.priority || 0));
@@ -1438,7 +1442,7 @@ export class Warnet2D {
     sky.addColorStop(0.52, light.sky[1]);
     sky.addColorStop(1, light.sky[2]);
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.fillRect(...this.bounds);
 
     ctx.save();
     ctx.globalAlpha = 0.22 * (1 - light.night * 0.8);
@@ -1458,18 +1462,7 @@ export class Warnet2D {
     if (this.floor === 2) {
       ctx.save();
       ctx.fillStyle = 'rgba(116, 88, 190, .14)';
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      ctx.translate(VIEW_W / 2, 58);
-      ctx.fillStyle = 'rgba(255, 249, 236, .92)';
-      ctx.strokeStyle = '#b9a0e0';
-      ctx.lineWidth = 2;
-      rr(ctx, -128, -22, 256, 38, 14);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#6f539c';
-      ctx.font = '800 13px "Baloo 2", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('👑 LANTAI 2 · VIP ESPORTS', 0, 4);
+      ctx.fillRect(...this.bounds);
       ctx.restore();
     }
   }
@@ -1507,18 +1500,21 @@ export class Warnet2D {
     const { ctx } = this;
     const horizon = 204;
     const grad = ctx.createLinearGradient(0, horizon, 0, VIEW_H);
-    grad.addColorStop(0, '#dbe3c5');
-    grad.addColorStop(0.32, '#e7dcc0');
-    grad.addColorStop(1, '#f4e0c4');
+    grad.addColorStop(0, '#c3dda9');
+    grad.addColorStop(0.45, '#d7e4ae');
+    grad.addColorStop(1, '#b2d6a2');
     ctx.fillStyle = grad;
+    const [left, top, width, height] = this.bounds;
     const apron = () => {
       ctx.beginPath();
-      ctx.moveTo(-40, horizon + 16);
+      ctx.moveTo(left - VIEW_W, horizon + 16);
+      ctx.lineTo(-40, horizon + 16);
       ctx.quadraticCurveTo(VIEW_W * 0.2, horizon - 10, VIEW_W * 0.44, horizon + 2);
       ctx.quadraticCurveTo(VIEW_W * 0.68, horizon + 15, VIEW_W * 0.85, horizon + 5);
       ctx.quadraticCurveTo(VIEW_W * 0.93, horizon - 2, VIEW_W + 40, horizon + 12);
-      ctx.lineTo(VIEW_W + 40, VIEW_H);
-      ctx.lineTo(-40, VIEW_H);
+      ctx.lineTo(left + width + VIEW_W, horizon + 12);
+      ctx.lineTo(left + width + VIEW_W, top + height + VIEW_H);
+      ctx.lineTo(left - VIEW_W, top + height + VIEW_H);
       ctx.closePath();
     };
     apron();
@@ -1537,12 +1533,36 @@ export class Warnet2D {
       ctx.ellipse(x, y, 9 + (i % 4) * 3, 2.4, -0.2, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(122, 108, 72, .1)';
-    for (let i = 0; i < 80; i += 1) {
-      const x = (i * 197) % VIEW_W;
-      const y = horizon + 34 + ((i * 83) % 430);
-      ctx.fillRect(x, y, 2 + (i % 3), 1.5);
+    // Small clumps of grass and flowers along the verge.
+    for (let i = 0; i < 190; i += 1) {
+      const x = (i * 347) % 2400 - 480;
+      const y = horizon + 34 + ((i * 137) % 720);
+      if (x < left || x > left + width || y > top + height) continue;
+      ctx.fillStyle = i % 4 ? '#6fa25e55' : '#fff9c0';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 4, 1.7, 0.65, 0, Math.PI * 2);
+      ctx.ellipse(x + 6, y, 3, 1.5, -0.9, 0, Math.PI * 2);
+      ctx.fill();
+      if (i % 4 === 0) {
+        ctx.fillStyle = '#ffa849';
+        ctx.beginPath(); ctx.arc(x + 3, y - 3, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
     }
+  }
+
+  drawFoundation() {
+    const { ctx } = this;
+    const w = this.roomWidth();
+    const a = iso(0, 8), b = iso(w, 8), c = iso(w, 0);
+    const lower = p => ({ x: p.x, y: p.y + 15 });
+    ctx.save();
+    ctx.shadowColor = '#42331c55';
+    ctx.shadowBlur = this.graphics.shadows ? 20 : 0;
+    ctx.shadowOffsetY = 8;
+    poly(ctx, [lower(a), lower(b), lower(c), iso(0, 0)], '#836640');
+    ctx.restore();
+    poly(ctx, [a, b, lower(b), lower(a)], '#a96841', '#945637', 1.5);
+    poly(ctx, [b, c, lower(c), lower(b)], '#cc8b55', '#945637', 1.5);
   }
 
   exteriorLampBases() {
@@ -1664,9 +1684,14 @@ export class Warnet2D {
     // pooled traffic
     this.vehicles.slice(0, this.graphics.traffic).forEach((vehicle) => this.drawVehicle(vehicle, now));
     // foreground greenery anchors the wider lot
+    this.drawBackgroundTree(-80, 448, 1.5);
     this.drawBackgroundTree(46, 616, 1.3);
+    this.drawBackgroundTree(134, 654, 1.75);
     this.drawBackgroundTree(232, 706, 0.85);
+    this.drawBackgroundTree(342, 788, 1.6);
     this.drawBackgroundTree(1392, 632, 1.15);
+    this.drawBackgroundTree(1460, 672, 1.6);
+    this.drawBackgroundTree(1550, 455, 1.5);
     ctx.restore();
   }
 
@@ -1709,13 +1734,6 @@ export class Warnet2D {
       if (index % 2 === 0) this.drawBackgroundTree(block.x + block.w + 18, block.y + block.h - 6, 0.8);
     });
     // minimarket, warkop, back alley, AC units, bins, poles, perimeter road
-    ctx.fillStyle = 'rgba(124, 133, 146, .2)';
-    ctx.fillRect(0, 38, VIEW_W, 12);
-    ctx.strokeStyle = 'rgba(255, 249, 225, .55)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([16, 13]);
-    ctx.beginPath(); ctx.moveTo(0, 44); ctx.lineTo(VIEW_W, 44); ctx.stroke();
-    ctx.setLineDash([]);
 
     const minimarket = { x: 520, y: 84, w: 168, h: 112 };
     ctx.fillStyle = '#d7eef0';
@@ -2050,14 +2068,14 @@ export class Warnet2D {
       dusk.addColorStop(0.55, `rgba(18, 28, 62, ${light.night * 0.42})`);
       dusk.addColorStop(1, `rgba(40, 36, 64, ${light.night * 0.3})`);
       ctx.fillStyle = dusk;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.fillRect(...this.bounds);
     }
     if (light.warm > 0.01) {
       const glow = ctx.createLinearGradient(0, 0, 0, VIEW_H * 0.75);
       glow.addColorStop(0, `rgba(255, 146, 74, ${light.warm * 0.2})`);
       glow.addColorStop(1, 'rgba(255, 160, 90, 0)');
       ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.fillRect(...this.bounds);
     }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -2266,7 +2284,7 @@ export class Warnet2D {
     poly(ctx, [pa, pb, pc, pd], null);
     ctx.clip();
     ctx.translate((pa.x + pc.x) / 2, (pa.y + pc.y) / 2);
-    ctx.rotate(-2.68);
+    ctx.transform(1, -0.5, 0, 1, 0, 0);
     ctx.fillStyle = '#c66848';
     ctx.font = '800 13px "Baloo 2", sans-serif';
     ctx.textAlign = 'center';
@@ -2316,7 +2334,7 @@ export class Warnet2D {
       poly(ctx, [ga, gb, gc, gd], null);
       ctx.clip();
       ctx.translate((ga.x + gc.x) / 2, (ga.y + gc.y) / 2);
-      ctx.rotate(-2.68);
+      ctx.transform(1, -0.5, 0, 1, 0, 0);
       ctx.fillStyle = '#7f4d7d';
       ctx.font = '800 11px "Baloo 2", sans-serif';
       ctx.textAlign = 'center';
@@ -2550,7 +2568,7 @@ export class Warnet2D {
       ctx.strokeStyle = '#a0784f';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(hang.x, 0);
+      ctx.moveTo(hang.x, 31 + Math.abs(hang.x - ORIGIN_X) * 0.5);
       ctx.quadraticCurveTo(hang.x + sway, hang.y - 20, hang.x + sway, hang.y);
       ctx.stroke();
       ctx.fillStyle = lamp.basic ? '#fff3c7' : '#ffe9a8';
@@ -2625,7 +2643,7 @@ export class Warnet2D {
     const { ctx } = this;
     ctx.save();
     ctx.fillStyle = 'rgba(159, 137, 111, .08)';
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.fillRect(...this.bounds);
     ctx.globalAlpha = 0.35;
     for (let i = 0; i < 18; i += 1) {
       const x = 150 + ((i * 137) % 900);
@@ -3199,7 +3217,7 @@ export class Warnet2D {
       ctx.font = '800 7px "Nunito", sans-serif';
       const w = ctx.measureText(label).width + 12;
       const bx = clamp(base.x - w / 2, 4, VIEW_W - w - 4);
-      const by = base.y - 132 + Math.sin(now * 0.004 + layout.x) * 1.5;
+      const by = base.y - (station.customer || station.faults.length ? 65 : 138);
       ctx.fillStyle = 'rgba(255, 244, 224, .95)';
       ctx.strokeStyle = '#c98a4b';
       ctx.lineWidth = 1.4;
@@ -3287,6 +3305,28 @@ export class Warnet2D {
       ctx.moveTo(innerX + innerW * 0.4, innerY + innerH);
       ctx.quadraticCurveTo(innerX + innerW * 0.75, innerY + innerH * 0.35, innerX + innerW, innerY + innerH);
       ctx.fill();
+      // Recording frame for videos, scrolling chat for live broadcasts.
+      const type = station.customer?.type;
+      if (type === 'youtuber' || type === 'streamer') {
+        ctx.fillStyle = type === 'youtuber' ? '#273650' : '#38295a';
+        ctx.fillRect(innerX, innerY, innerW, innerH);
+        ctx.fillStyle = customerProfile(station.customer).color;
+        rr(ctx, innerX + 2, innerY + 2, 23, 10, 3); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = '800 7px "Nunito", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(type === 'streamer' ? 'LIVE' : 'REC', innerX + 14, innerY + 9.5);
+        if (type === 'streamer') {
+          for (let i = 0; i < 5; i++) {
+            ctx.fillStyle = i % 2 ? '#cc9bfb' : '#89ebcf';
+            ctx.fillRect(innerX + innerW - 16, innerY + 4 + i * 5, 7 + ((i + Math.floor(now / 900)) % 3) * 3, 2);
+          }
+        } else {
+          ctx.strokeStyle = '#cedaea';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(innerX + 5, innerY + 5, innerW - 10, innerH - 10);
+        }
+      }
       // tiny game avatar
       if (station.customer) {
         const t = now * 0.001;
@@ -3782,10 +3822,14 @@ export class Warnet2D {
     }
     ctx.restore();
 
-    // role badge above head
+    // Group idle staff so their nameplates don't cover each other.
+    const idle = actor.phase === 'idle';
+    const group = idle ? Object.values(this.staffActors).filter(a => a.role === role && a.phase === 'idle') : [actor];
+    if (group[0] !== actor && !actor.bubble) return;
+    const label = group.length > 1 ? `${roleStyle.label} ×${group.length}` : roleStyle.label;
     ctx.save();
-    ctx.font = '800 7px "Nunito", sans-serif';
-    const badgeW = Math.max(28, ctx.measureText(roleStyle.label).width + 14);
+    ctx.font = '800 8px "Nunito", sans-serif';
+    const badgeW = Math.max(28, ctx.measureText(label).width + 14);
     const badgeX = base.x - badgeW / 2;
     const badgeY = base.y - 70 - bob;
     ctx.fillStyle = roleStyle.accent;
@@ -3793,7 +3837,7 @@ export class Warnet2D {
     ctx.fill();
     ctx.fillStyle = '#fffdf3';
     ctx.textAlign = 'center';
-    ctx.fillText(roleStyle.label, base.x, badgeY + 9.5);
+    ctx.fillText(label, base.x, badgeY + 9.5);
     ctx.restore();
 
     if (actor.bubble && actor.bubbleTimer > 0) {
@@ -3834,7 +3878,9 @@ export class Warnet2D {
       const base = iso(layout.x, layout.y, 0);
       const bob = Math.sin(now * 0.004 + layout.x * 1.7) * 2.5;
       const fault = station.faults[0];
-      if (fault) {
+      const customer = station.customer;
+      const seated = customer && customer.walk >= 1 && customer.duration;
+      if (fault && !seated) {
         const bx = clamp(base.x, 120, VIEW_W - 120);
         const by = base.y - 148 + bob;
         ctx.save();
@@ -3868,82 +3914,66 @@ export class Warnet2D {
           type: 'alert', station, x: bx - 30, y: by - 30, w: 60, h: 68, priority: 8,
         });
       }
-      const customer = station.customer;
-      if (customer && customer.walk >= 1 && customer.duration) {
+      if (seated) {
         const remain = Math.max(0, customer.duration - customer.elapsed);
         const ratio = clamp(remain / customer.duration, 0, 1);
         const mins = Math.floor(remain / 60);
         const secs = Math.floor(remain % 60);
         const label = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-        const color = ratio > 0.5 ? '#63cba9' : ratio > 0.22 ? '#e8b84f' : '#e67966';
-        const bx = clamp(base.x - 45, 8, VIEW_W - 98);
-        const by = base.y - 112 + bob * 0.4;
+        const profile = customerProfile(customer);
+        const width = station.expansion === 'side' ? 88 : 108;
+        const bx = base.x - width / 2;
+        const by = base.y - 146 + bob * 0.4;
         ctx.save();
-        ctx.globalAlpha = 0.96;
-        ctx.shadowColor = 'rgba(120, 96, 64, .18)';
-        ctx.shadowBlur = this.graphics?.shadows ? 7 : 0;
-        ctx.fillStyle = 'rgba(255, 251, 240, .94)';
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
-        rr(ctx, bx, by, 90, 24, 12);
-        ctx.fill();
-        ctx.stroke();
+        ctx.shadowColor = '#53271636';
+        ctx.shadowBlur = this.graphics.shadows ? 6 : 0;
+        ctx.fillStyle = profile.color;
+        ctx.strokeStyle = fault ? '#ff8160' : '#fffaf0';
+        ctx.lineWidth = fault ? 2.5 : 1.6;
+        rr(ctx, bx, by, width, 24, 9);
+        ctx.fill(); ctx.stroke();
         ctx.shadowBlur = 0;
-        ctx.fillStyle = color;
-        ctx.font = '800 10px "Baloo 2", sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.font = '800 11px "Nunito", sans-serif';
         ctx.textAlign = 'left';
-        ctx.fillText(`⏱ ${label}`, bx + 6, by + 15);
-        ctx.fillStyle = '#eeddc0';
-        rr(ctx, bx + 6, by + 18, 78, 3, 1.5);
-        ctx.fill();
-        ctx.fillStyle = color;
-        rr(ctx, bx + 6, by + 18, 78 * ratio, 3, 1.5);
-        ctx.fill();
+        ctx.fillText(profile.label, bx + 7, by + 14, width - 48);
+        if (fault) {
+          ctx.fillStyle = '#fff4dd';
+          rr(ctx, bx + width - 35, by + 2, 30, 14, 5); ctx.fill();
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillStyle = '#b1301f';
+          ctx.fillText(`${fault.icon} !`, bx + width - 32, by + 13);
+        } else {
+          ctx.textAlign = 'right';
+          ctx.fillText(label, bx + width - 7, by + 14, 31);
+        }
+        ctx.fillStyle = '#ffffff45';
+        rr(ctx, bx + 7, by + 17, width - 14, 3, 1.5); ctx.fill();
+        ctx.fillStyle = ratio < 0.22 ? '#ffcc76' : '#fff';
+        rr(ctx, bx + 7, by + 17, (width - 14) * ratio, 3, 1.5); ctx.fill();
         ctx.restore();
+        // Session labels take precedence over nearby scenery.
+        this.addHit({ type: fault ? 'alert' : 'station', station, x: bx, y: by, w: width, h: 24, priority: 7 });
       }
       if (customer?.order) {
         const order = customer.order;
-        const bw = 92;
-        const bh = 58;
-        const bx = clamp(base.x + 56, 10, VIEW_W - bw - 10);
-        const by = clamp(base.y - 165 + bob * 0.6, 8, VIEW_H - 90);
-        ctx.save();
-        ctx.shadowColor = 'rgba(164, 104, 54, .22)';
-        ctx.shadowBlur = this.graphics?.shadows ? 12 : 0;
-        ctx.fillStyle = '#fffdf3';
-        ctx.strokeStyle = '#e7b578';
-        ctx.lineWidth = 2.2;
-        rr(ctx, bx, by, bw, bh, 13);
-        ctx.fill(); ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#fffdf3';
-        ctx.beginPath();
-        ctx.moveTo(bx + 21, by + bh - 1);
-        ctx.lineTo(bx + 33, by + bh + 10);
-        ctx.lineTo(bx + 38, by + bh - 1);
-        ctx.fill();
-        ctx.font = '18px sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(order.icon, bx + 9, by + 25);
-        ctx.fillStyle = '#74513a';
-        ctx.font = '800 8px "Nunito", sans-serif';
-        ctx.fillText(order.label, bx + 31, by + 16);
-        ctx.fillStyle = '#b7834d';
-        ctx.font = '800 7px "Nunito", sans-serif';
-        ctx.fillText(`+${formatRupiah(order.reward)}`, bx + 31, by + 27);
-        // patience
-        ctx.fillStyle = '#f0dfc4';
-        rr(ctx, bx + 9, by + 37, bw - 18, 6, 3); ctx.fill();
+        const bx = base.x + 36;
+        const by = base.y - 110 + bob;
         const patience = clamp(order.patience / order.maxPatience, 0, 1);
-        ctx.fillStyle = patience > 0.5 ? '#7dd6ba' : patience > 0.25 ? '#f0c260' : '#eb927c';
-        rr(ctx, bx + 9, by + 37, (bw - 18) * patience, 6, 3); ctx.fill();
-        ctx.fillStyle = '#9b7b5d';
-        ctx.font = '800 6.5px "Nunito", sans-serif';
-        ctx.fillText('Klik untuk antar', bx + 9, by + 53);
+        ctx.save();
+        ctx.fillStyle = '#fffaf0';
+        ctx.strokeStyle = '#df9849';
+        ctx.lineWidth = 2;
+        rr(ctx, bx, by, 38, 40, 12); ctx.fill(); ctx.stroke();
+        ctx.font = '19px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(order.icon, bx + 19, by + 24);
+        ctx.fillStyle = '#eedcc1';
+        rr(ctx, bx + 6, by + 30, 26, 4, 2); ctx.fill();
+        ctx.fillStyle = patience > 0.5 ? '#47a582' : patience > 0.25 ? '#e39430' : '#d75240';
+        rr(ctx, bx + 6, by + 30, 26 * patience, 4, 2); ctx.fill();
         ctx.restore();
-        this.addHit({
-          type: 'order', station, x: bx, y: by, w: bw, h: bh + 12, priority: 9,
-        });
+        this.addHit({ type: 'order', station, x: bx, y: by, w: 38, h: 40, priority: 9 });
       }
     });
 
@@ -4007,10 +4037,11 @@ export class Warnet2D {
     if (!this.hover) return;
     const { ctx } = this;
     const hit = this.hover;
+    const order = hit.station?.customer?.order;
     const labels = {
       station: hit.station?.faults?.length ? '🔧 Servis PC' : '🖱️ Cek Meja',
       alert: '🔧 Servis PC',
-      order: '🍜 Antar Pesanan',
+      order: order ? `Antar ${order.label} · +${formatRupiah(order.reward)}` : 'Pesanan selesai',
       router: state.router.online ? '📶 WiFi Aman' : '🔄 Reboot Router',
       cashier: '🖥️ Buka WarnetOS',
       snack: '🍳 Dapur Mini',

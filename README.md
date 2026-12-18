@@ -24,6 +24,8 @@ Catatan: Three.js dan font dimuat lewat CDN (import map di `index.html`), jadi k
 ## Kontrol & Shortcut
 
 ### Lantai Warnet (2.5D)
+- Klik label di atas monitor untuk melihat tipe, kebahagiaan, dan kebutuhan pelanggan. Klik jumlah meja terisi untuk membuka billing WarnetOS.
+- Tombol **+**, **−**, dan **Pusatkan kamera** tersedia untuk layar sentuh.
 - **Klik** meja, pelanggan, router, atau gelembung pesanan untuk berinteraksi.
 - **Drag** untuk menggeser kamera (pan), **scroll** untuk zoom.
 - **W/A/S/D** menggeser kamera lantai.
@@ -48,6 +50,16 @@ Catatan: Three.js dan font dimuat lewat CDN (import map di `index.html`), jadi k
 
 - Ganti mode lewat layar judul atau tombol mode di topbar. Save tiap mode terpisah dan tidak saling menimpa.
 - **Progres offline Karir**: saat save dibuka kembali setelah minimal 5 menit, warnet mendapat pendapatan pasif ±20% dari PC aktif. Kasir menambah retensi billing, Operator menjaga efisiensi. Waktu dihitung maksimal 4 jam, tanpa penalti maling/rusuh, laba bersih minimal Rp 0, dan ringkasannya masuk ledger Keuangan serta modal **Laporan Selama Offline**.
+
+## Tipe pelanggan
+
+| Tipe | Peluang | Durasi relatif | Karakteristik |
+|---|---:|---:|---|
+| Reguler | 60% | 1× | Durasi dan tip standar |
+| YouTuber | 20% | 1,15× | Memilih VIP atau Rig Custom jika tersedia. Lebih sensitif saat PC rusak. Bonus 0,08 reputasi. |
+| Streamer | 20% | 1,35× | Lebih sensitif saat Wi-Fi putus. Tip tambahan 20% dari sewa. |
+
+Bonus khusus berlaku saat sesi berbayar berakhir dengan kebahagiaan di atas 80%. Reputasi maksimal tetap 5.
 
 ## Fitur Utama
 

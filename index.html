@@ -56,54 +56,38 @@
   <div class="sun-wash" aria-hidden="true"></div>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-icon" aria-hidden="true">🖥️</span>
-      <div class="brand-text">
-        <h1>Warnet &amp; Rakit PC</h1>
-        <p class="brand-tag">Simulator</p>
-      </div>
+      <span class="brand-icon"><svg class="ico" aria-hidden="true"><use href="./icons.svg#logo"/></svg></span>
+      <h1>Warnet <span>&amp; Rakit PC</span></h1>
     </div>
-
     <div class="stats" aria-label="Statistik warnet">
-      <div class="stat stat-cash" title="Uang tunai">
-        <span class="stat-ico" aria-hidden="true">💰</span>
-        <span class="stat-label">Kas</span>
-        <strong id="hud-cash" class="stat-value">Rp 15.000.000</strong>
+      <div class="stat stat-cash" title="Kas">
+        <svg class="ico" aria-hidden="true"><use href="./icons.svg#wallet"/></svg><span class="stat-label">Kas</span>
+        <strong id="hud-cash">Rp 15.000.000</strong>
       </div>
-      <div class="stat" title="Reputasi">
-        <span class="stat-ico" aria-hidden="true">⭐</span>
-        <span class="stat-label">Reputasi</span>
-        <strong id="hud-reputation" class="stat-value">3.0</strong>
+      <div class="stat stat-reputation" title="Reputasi">
+        <svg class="ico" aria-hidden="true"><use href="./icons.svg#star"/></svg><span class="stat-label">Reputasi</span>
+        <strong id="hud-reputation">3.0</strong>
       </div>
-      <div class="stat" title="Pelanggan hari ini">
-        <span class="stat-ico" aria-hidden="true">🧑‍🤝‍🧑</span>
-        <span class="stat-label">Pelanggan</span>
-        <strong id="hud-customers" class="stat-value">0</strong>
+      <div class="stat stat-customers" title="Pelanggan">
+        <svg class="ico" aria-hidden="true"><use href="./icons.svg#people"/></svg><span class="stat-label">Pelanggan</span>
+        <strong id="hud-customers">0</strong>
       </div>
-      <div class="stat stat-clock" id="hud-clock-wrap" title="Hari, hari, dan jam in-game">
-        <span id="hud-clock-icon" class="stat-ico" aria-hidden="true">☀️</span>
-        <strong id="hud-day" class="stat-value clock-label"><span id="hud-date">Hari 1 • Senin</span><span id="hud-time">08:00</span></strong>
-        <span id="hud-rhythm" class="rhythm-pill is-normal" aria-hidden="true">Lancar</span>
-        <button id="btn-time-speed" class="time-speed" type="button" aria-label="Kecepatan waktu 1x" title="Waktu 1x — klik atau tekan T untuk 2x.">1x</button>
+      <div class="stat stat-power" id="hud-power-wrap" title="Daya">
+        <svg class="ico" aria-hidden="true"><use href="./icons.svg#energy"/></svg><span class="stat-label">Daya</span>
+        <strong id="hud-power">110/1300W</strong>
       </div>
-      <div class="stat stat-power" id="hud-power-wrap" title="Beban listrik / kapasitas PLN">
-        <span class="stat-ico" aria-hidden="true">⚡</span>
-        <span class="stat-label">Daya</span>
-        <strong id="hud-power" class="stat-value">110/1300W</strong>
+      <div class="stat stat-clock" id="hud-clock-wrap">
+        <span id="hud-clock-icon" aria-hidden="true">☀️</span>
+        <span id="hud-date">Hari 1 • Senin</span><strong id="hud-time">08:00</strong>
+        <button id="btn-time-speed" class="time-speed" type="button" aria-label="Kecepatan waktu">1x</button>
       </div>
     </div>
-
-    <nav class="top-actions" aria-label="Aksi utama">
-      <button id="btn-floor-mode" class="btn btn-chip is-active" type="button" aria-label="Lantai Warnet"><span class="chip-ico" aria-hidden="true">🏡</span><span class="chip-label">Lantai</span></button>
-      <button id="btn-open-workbench" class="btn btn-chip" type="button" aria-label="Meja Rakit"><span class="chip-ico" aria-hidden="true">🔧</span><span class="chip-label">Meja Rakit</span></button>
-      <button id="btn-shop" class="btn btn-chip" type="button" aria-label="Toko"><span class="chip-ico" aria-hidden="true">🛍️</span><span class="chip-label">Toko</span></button>
-      <button id="btn-furniture" class="btn btn-chip" type="button" aria-label="Furnitur dan Ruko"><span class="chip-ico" aria-hidden="true">🪑</span><span class="chip-label">Furnitur</span></button>
-      <button id="btn-manage" class="btn btn-chip" type="button" aria-label="Atur Warnet"><span class="chip-ico" aria-hidden="true">⚙️</span><span class="chip-label">Atur</span></button>
-      <button id="btn-staff" class="btn btn-chip" type="button" aria-label="Karyawan"><span class="chip-ico" aria-hidden="true">🧑‍💼</span><span class="chip-label">Karyawan</span></button>
-      <button id="btn-graphics" class="btn btn-chip" type="button" aria-label="Kualitas grafik" title="Kualitas grafik"><span class="chip-ico" aria-hidden="true">🎛️</span><span class="chip-label" id="graphics-label">Grafik: Med</span></button>
-      <button id="btn-sound" class="btn btn-icon" type="button" aria-label="Nyalakan atau matikan suara" title="Suara">🔊</button>
-      <button id="btn-game-mode" class="btn btn-chip mode-chip" type="button" aria-label="Mode Karir. Klik untuk ganti mode." title="Ganti Mode Karir / Sandbox">🎮 Karir</button>
-      <button id="btn-changelog" class="btn btn-chip" type="button" aria-label="Update Log" title="Update Log"><span class="chip-ico" aria-hidden="true">📜</span><span class="chip-label">Update Log</span></button>
-      <button id="btn-help" class="btn btn-icon" type="button" aria-label="Bantuan" title="Bantuan">❔</button>
+    <nav class="top-actions" aria-label="Pengaturan game">
+      <button id="btn-game-mode" class="mode-chip" type="button">Karir</button>
+      <button id="btn-graphics" type="button" title="Grafik"><svg class="ico" aria-hidden="true"><use href="./icons.svg#graphics"/></svg><span id="graphics-label">Med</span></button>
+      <button id="btn-sound" type="button" aria-label="Suara"><svg class="ico" aria-hidden="true"><use href="./icons.svg#sound"/></svg></button>
+      <button id="btn-changelog" type="button" aria-label="Update Log" title="Update Log"><svg class="ico" aria-hidden="true"><use href="./icons.svg#log"/></svg></button>
+      <button id="btn-help" type="button" aria-label="Bantuan" title="Bantuan"><svg class="ico" aria-hidden="true"><use href="./icons.svg#help"/></svg></button>
     </nav>
   </header>
 
@@ -111,11 +95,25 @@
     <section id="floor-view" class="view view-floor" aria-label="Lantai warnet isometrik">
       <div id="warnet-frame" class="warnet-frame">
         <canvas id="warnet-canvas" width="1200" height="720" aria-label="Canvas lantai warnet. Klik meja, router, atau gelembung pesanan untuk berinteraksi."></canvas>
-        <div id="floor-status" class="floor-status" aria-live="polite">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="floor-status-text">Ruko kosong. Beli meja, PC pertama, dan router Wi-Fi.</span>
+        <nav class="game-tools" aria-label="Kelola warnet">
+          <button id="btn-floor-mode" class="is-active" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#home"/></svg>Warnet</button>
+          <button id="btn-open-workbench" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#bench"/></svg>Rakit PC</button>
+          <button id="btn-shop" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#store"/></svg>Toko</button>
+          <button id="btn-furniture" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#chair"/></svg>Furnitur</button>
+          <button id="btn-staff" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#staff"/></svg>Staf</button>
+          <button id="btn-manage" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#manage"/></svg>Atur</button>
+        </nav>
+        <div id="floor-status" class="floor-status">
+          <div class="status-line" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="floor-status-text">Menyiapkan warnet…</span>
+          </div>
+          <div class="floor-info">
+            <span id="time-chip" class="time-chip"></span>
+            <span><svg class="ico" aria-hidden="true"><use href="./icons.svg#temp"/></svg><span id="room-temp"></span></span>
+            <button id="occupancy" type="button" title="Buka billing WarnetOS"></button>
+          </div>
         </div>
-        <div id="time-chip" class="time-chip is-normal" aria-live="polite">☀️ Siang · Lancar</div>
         <div id="floor-switch" class="floor-switch" role="group" aria-label="Pilih lantai" hidden>
           <button id="btn-floor-1" class="btn btn-chip is-active" type="button">Lantai 1</button>
           <button id="btn-floor-2" class="btn btn-chip" type="button">Lantai 2</button>
@@ -125,12 +123,17 @@
           <div class="tournament-track"><div id="tournament-fill" class="tournament-fill"></div></div>
         </div>
         <div id="event-feed" class="event-feed" aria-live="polite"></div>
+        <div class="camera-tools" role="group" aria-label="Kamera">
+          <button id="zoom-in" type="button" title="Perbesar" aria-label="Perbesar">+</button>
+          <button id="zoom-reset" type="button" title="Pusatkan kamera" aria-label="Pusatkan kamera"><svg class="ico" aria-hidden="true"><use href="./icons.svg#focus"/></svg></button>
+          <button id="zoom-out" type="button" title="Perkecil" aria-label="Perkecil">−</button>
+        </div>
         <div class="floor-actions">
-          <button id="btn-call-customer" class="btn btn-wood" type="button">📣 Tarik Pelanggan</button>
-          <button id="btn-clean-all" class="btn btn-mint" type="button">🧹 Bersihkan Ringan</button>
-          <button id="btn-tournament" class="btn btn-orange" type="button">🏆 Turnamen</button>
-          <button id="btn-close-day" class="btn btn-soft" type="button" title="Lewati sisa hari dan langsung tutup warung">🌙 Tutup Warung</button>
-          <button id="btn-skip-night" class="btn btn-night" type="button" title="Lewati malam: tutup buku 00:00 lalu buka 07:00." disabled>🌙 Skip Malam → Pagi</button>
+          <button id="btn-call-customer" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#call"/></svg>Tarik Pelanggan</button>
+          <button id="btn-clean-all" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#broom"/></svg>Bersihkan</button>
+          <button id="btn-tournament" type="button"><svg class="ico" aria-hidden="true"><use href="./icons.svg#cup"/></svg><span>Turnamen</span></button>
+          <button id="btn-close-day" type="button" title="Lewati sisa hari dan langsung tutup warung"><svg class="ico" aria-hidden="true"><use href="./icons.svg#moon"/></svg>Tutup Warung</button>
+          <button id="btn-skip-night" type="button" disabled><svg class="ico" aria-hidden="true"><use href="./icons.svg#skip"/></svg>Skip Malam</button>
         </div>
       </div>
 
@@ -141,12 +144,6 @@
         <div id="panel-actions" class="panel-actions"></div>
       </aside>
 
-      <div class="legend" aria-hidden="true">
-        <span>🪑 Beli bilik di Furnitur &amp; Ruko</span>
-        <span>💡 Klik meja untuk servis</span>
-        <span>💬 Klik pesanan</span>
-        <span>📶 Klik router</span>
-      </div>
     </section>
 
     <section id="workbench-view" class="view view-workbench" aria-label="Meja kerja 3D" hidden>
@@ -378,6 +375,8 @@
       <button id="btn-help-close" class="btn btn-icon modal-close" type="button" aria-label="Tutup bantuan">✕</button>
       <h2 id="help-title">❔ Cara Main</h2>
       <div class="help-grid">
+        <article><h3>🎥 YouTuber</h3><p>Lebih suka bilik VIP atau Rig Custom. Kerusakan PC cepat menurunkan kebahagiaan. Kalau sesi berbayar berakhir dengan kebahagiaan di atas 80%, rekomendasinya menambah 0,08 reputasi.</p></article>
+        <article><h3>🎙️ Streamer</h3><p>Siarannya lebih lama. Segera nyalakan ulang router jika Wi-Fi putus. Saat pulang dengan kebahagiaan di atas 80%, streamer memberi tip ekstra 20% dari biaya sewa.</p></article>
         <article><h3>🏚️ Mulai dari Nol</h3><p>Ruko kosong dengan Rp 15.000.000. Ambil pesanan rakit atau servis untuk menambah kas. Buka Toko Furnitur &amp; Ruko, beli meja + kursi, lalu pasang PC untuk membuka bilik pertama.</p></article>
         <article><h3>🪑 Furnitur &amp; Ruko</h3><p>Bilik Reguler dan VIP masing-masing butuh meja &amp; kursi dulu sebelum PC dipasang. Router Wi-Fi wajib agar pelanggan online datang. Rak mie &amp; kulkas membuka pesanan, dekorasi menaikkan kenyamanan.</p></article>
         <article><h3>⚙️ Atur Warnet</h3><p>Ganti nama warnet, pasang harga PC dan menu sesukamu, tukar tier bilik, pindahkan Rig Custom, serta sembunyikan dekorasi. Harga terlalu mahal menurunkan jumlah pelanggan dan kebahagiaan.</p></article>
@@ -441,6 +440,13 @@
       <p class="modal-sub">Riwayat versi &amp; fitur terbaru. Detail lengkap ada di CHANGELOG.md.</p>
       <div class="changelog-list">
         <article class="changelog-entry is-latest">
+          <header><strong>v1.5.0</strong><span>18 Des 2026</span></header>
+          <ul>
+            <li>YouTuber dan streamer punya durasi, kebutuhan, serta bonus berbeda. Klik label pelanggan untuk melihat detailnya.</li>
+            <li>Menu pengelolaan, status warnet, dan kontrol kamera baru. Klik jumlah meja terisi untuk membuka billing.</li>
+          </ul>
+        </article>
+        <article class="changelog-entry">
           <header><strong>v1.4.0</strong><span>17 Des 2026</span></header>
           <ul>
             <li>Bentuk 3D part per tier makin jelas: cooler stock bulat / tower dual-pipe / AIO 360, GPU 1–3 fan + backplate ventilasi &amp; RGB tipis, RAM bare / bersirip / diffuser RGB, PSU matte / modular recessed + kabel braided.</li>
@@ -483,8 +489,7 @@
 
   <div id="day-recap-stack" class="day-recap-stack" aria-live="polite"></div>
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <button id="btn-hide-ui" class="hide-ui-btn" type="button" aria-label="Sembunyikan UI" aria-pressed="false" title="Sembunyikan UI (H)">👁️</button>
-
+  <button id="btn-hide-ui" class="hide-ui-btn" type="button" aria-label="Sembunyikan UI" aria-pressed="false" title="Sembunyikan UI (H)"><svg class="ico" aria-hidden="true"><use href="./icons.svg#eye"/></svg></button>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

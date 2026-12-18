@@ -2,6 +2,13 @@
 
 Semua perubahan penting proyek **Warnet & Rakit PC Simulator**. Versi mengikuti penomoran rilis yang dipakai di menu **Update Log** dalam game; isi tiap versi dirangkum dari riwayat commit Git dan fitur yang benar-benar terpasang.
 
+## [v1.5.0] - 2026-12-18
+
+- YouTuber dan streamer datang bersama pelanggan reguler. Durasi sesi, dampak gangguan, dan bonus bergantung pada tipe pelanggan.
+- Label di atas bilik, layar REC dan LIVE, serta detail pelanggan di panel meja dan billing WarnetOS.
+- Tata letak baru untuk statistik, menu pengelolaan, aksi harian, dan kontrol kamera. Latar mengikuti ukuran layar serta gerakan kamera.
+- Pelanggan di save lama tetap bisa melanjutkan sesi sebagai pelanggan reguler.
+
 ## [v1.4.0] - 2026-12-17
 
 ### Added

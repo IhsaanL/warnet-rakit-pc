@@ -1139,15 +1139,43 @@ export function stationHasFreeBooth() {
   return state.stations.find((station) => stationIsActive(station) && !station.customer && station.faults.length === 0);
 }
 
+const CUSTOMER_TYPES = {
+  regular: {
+    label: 'Reguler', icon: '🎮', color: '#236e61', session: 1,
+    hint: 'Main santai. Layani pesanan agar pelanggan tetap senang.',
+  },
+  youtuber: {
+    label: 'YouTuber', icon: '🎥', color: '#b83842', session: 1.15,
+    hint: 'Merekam video. Kerusakan PC bikin cepat kecewa. Bonus 0,08 reputasi jika kebahagiaan di atas 80%.',
+  },
+  streamer: {
+    label: 'Streamer', icon: '🎙️', color: '#7041b8', session: 1.35,
+    hint: 'Siaran langsung. Jaga Wi-Fi tetap stabil. Tip ekstra 20% dari sewa jika kebahagiaan di atas 80%.',
+  },
+};
+
+// Customers in older saves have no type.
+export function customerProfile(customer) {
+  return Object.hasOwn(CUSTOMER_TYPES, customer?.type) ? CUSTOMER_TYPES[customer.type] : CUSTOMER_TYPES.regular;
+}
+
 export function makeCustomer() {
+  const roll = Math.random();
+  const type = roll < 0.2 ? 'youtuber' : roll < 0.4 ? 'streamer' : 'regular';
+  const profile = CUSTOMER_TYPES[type];
   const female = Math.random() < 0.3;
   const gender = female ? 'female' : 'male';
   const looks = makeCustomerLook(gender);
+  if (type !== 'regular') {
+    looks.shirt = profile.color;
+    looks.accessory = 'headset';
+  }
   const name = randPick(female ? FEMALE_NAMES : MALE_NAMES);
   const chairBonus = decorVisible('chairs') ? 22 : 0;
   const sessionBoost = trafficFactor() >= 1.3 ? 1.2 : 1;
-  const duration = Math.round((75 + Math.floor(Math.random() * 85) + chairBonus) * sessionBoost);
+  const duration = Math.round((75 + Math.floor(Math.random() * 85) + chairBonus) * sessionBoost * profile.session);
   return {
+    type,
     name,
     ...looks,
     happiness: 100,
@@ -1528,8 +1556,11 @@ export function settleCustomer(station, satisfaction) {
   const tip = satisfaction > 80
     ? Math.round(station.income * tipRate * priceFairness(station))
     : 0;
-  const bonus = tip + (customer.orderServed ? 120 : 0);
-  addCash(bonus, { category: 'Billing Sewa PC', description: `Tip & pesanan · ${customer.name}` });
+  const happyCreator = satisfaction > 80 && bill > 0;
+  const streamTip = happyCreator && customer.type === 'streamer' ? Math.round(station.income * 0.2) : 0;
+  const bonus = tip + streamTip + (customer.orderServed ? 120 : 0);
+  addCash(bonus, { category: 'Billing Sewa PC', description: `Tip & pesanan · ${customer.name} (${customerProfile(customer).label})` });
+  if (happyCreator && customer.type === 'youtuber') state.reputation = Math.min(5, state.reputation + 0.08);
   leaveStation(station, satisfaction > 30 ? 'happy' : 'sad');
   saveGame();
   return bonus;
